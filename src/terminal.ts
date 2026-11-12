@@ -398,8 +398,14 @@ export function createTerminal(container: HTMLDivElement): {
   });
 
   term.attachCustomKeyEventHandler(e => {
+    const key = e.key.toLowerCase();
+    // Give full-screen applications priority for keys xterm sends as control characters.
+    const isTerminalControlKey = e.ctrlKey && !e.altKey && !e.metaKey && (e.shiftKey
+      ? key === "@" || key === "_"
+      : /^[a-z3-8]$/.test(key) || [" ", "[", "\\", "]"].includes(key));
+    if (isTerminalControlKey && term.buffer.active.type === "alternate") return true;
     if (shortcutAction(e)) return false;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+    if ((e.ctrlKey || e.metaKey) && key === "v") {
       if (e.type === "keydown") {
         e.preventDefault();
         void navigator.clipboard.readText().then(text => term.paste(text)).catch(() => {});

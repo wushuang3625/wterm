@@ -526,7 +526,7 @@ export async function showSettingsDialog(): Promise<void> {
               <span style="font-size:13px;color:var(--text);">选中文本时自动复制到剪贴板 (Copy on select)</span>
             </label>
             <div style="font-size:12px;color:var(--text-dim);margin-top:4px;margin-left:24px;">
-              划选后自动复制；右键按上方设置执行。Ctrl+V / Cmd+V 粘贴。
+              Ctrl+V / Cmd+V 粘贴。在 Vim 等使用备用屏幕的程序中，按 Ctrl+Shift+V 或 Cmd+V 粘贴。
             </div>
           </div>
           <div class="settings-card">
@@ -621,7 +621,7 @@ export async function showSettingsDialog(): Promise<void> {
         <!-- 4. 快捷键 -->
         <section class="settings-pane" id="pane-shortcuts">
           <h3 class="settings-title">全局与常用快捷键</h3>
-          <p class="setting-hint">点击键位框后按下新的组合键即可修改。分屏仅影响当前标签，可连续拆分；关闭窗格会自动合并剩余布局。</p>
+          <p class="setting-hint">点击键位框后按下新的组合键即可修改。Vim 等使用备用屏幕的程序优先接收 Ctrl+字母等终端控制键。分屏仅影响当前标签，可连续拆分；关闭窗格会自动合并剩余布局。</p>
           <div class="shortcut-toolbar">
             <select id="cfg-shortcut-preset" aria-label="快捷键预设"><option value="custom">自定义 / 当前</option><option value="default">wterm 默认</option><option value="vscode">VS Code 风格</option><option value="iterm2">iTerm2 风格</option></select>
             <input id="cfg-shortcut-filter" type="search" placeholder="筛选快捷键…" aria-label="筛选快捷键" />

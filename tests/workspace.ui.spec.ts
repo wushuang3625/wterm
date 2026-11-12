@@ -8,6 +8,49 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator('.tab')).toHaveCount(1);
 });
 
+test('Vim receives control keys before application shortcuts on the alternate screen', async ({ page }) => {
+  await expect(page.locator('.tab .connected')).toHaveCount(1);
+  const id = await page.locator('.pane-cell').getAttribute('data-sid');
+  await page.evaluate(async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: { readText: async () => 'clipboard text' } });
+    const { configStorage } = await import('/src/config-storage.ts');
+    configStorage.setItem('wterm_shortcuts', JSON.stringify({ newTab: 'Ctrl+C', splitH: 'Ctrl+\\', splitV: 'Ctrl+6' }));
+  });
+  const input = () => page.evaluate(id => (window as any).testState.calls
+    .filter(call => call.command === 'write_session_bytes' && call.args.id === id)
+    .map(call => new TextDecoder().decode(new Uint8Array(call.args.data))), id);
+
+  await page.locator('.term-pane.active .xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+v');
+  await expect.poll(input).toEqual(['clipboard text']);
+
+  await page.evaluate(id => (window as any).emitPty(id, '\x1b[?1049h\x1b[?2004hvim-screen'), id);
+  await expect(page.locator('.xterm-rows')).toContainText('vim-screen');
+  const expected = ['clipboard text'];
+  for (const [key, data] of [
+    ['Control+f', '\x06'], ['Control+p', '\x10'], ['Control+k', '\x0b'],
+    ['Control+c', '\x03'], ['Control+v', '\x16'], ['Control+Backslash', '\x1c'], ['Control+6', '\x1e'],
+  ]) {
+    await page.keyboard.press(key);
+    expected.push(data);
+    await expect.poll(input).toEqual(expected);
+  }
+  await expect(page.locator('.tab')).toHaveCount(1);
+  await expect(page.locator('.pane-cell')).toHaveCount(1);
+
+  await page.keyboard.press('Control+Shift+v');
+  expected.push('\x1b[200~clipboard text\x1b[201~');
+  await expect.poll(input).toEqual(expected);
+
+  await page.evaluate(id => (window as any).emitPty(id, '\x1b[?2004l\x1b[?1049lshell-screen'), id);
+  await expect(page.locator('.xterm-rows')).toContainText('shell-screen');
+  await page.keyboard.press('Control+v');
+  expected.push('clipboard text');
+  await expect.poll(input).toEqual(expected);
+  await page.keyboard.press('Control+f');
+  await expect(page.locator('#term-search-bar')).toBeVisible();
+});
+
 test('slow spawn does not hide new tab; repeated arrow clicks keep one bounded menu', async ({ page }) => {
   await page.setViewportSize({ width: 708, height: 650 });
   const arrow = page.locator('#btn-add-menu');
