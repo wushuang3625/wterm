@@ -1,6 +1,6 @@
 [package]
 name = "wterm"
-version = "0.1.6"
+version = "0.1.7"
 description = "wterm — 开源、轻量、设计驱动的 SSH 工作台"
 edition = "2021"
 rust-version = "1.89"

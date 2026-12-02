@@ -398,7 +398,7 @@ fn delete_ssh_profile(name: String) -> Result<(), String> {
 
 /// 判断会话类型（前端用于决定能否打开 SFTP 面板）
 #[tauri::command]
-fn open_local_directory(
+async fn open_local_directory(
     state: State<'_, AppState>,
     sid: String,
     path: String,
@@ -417,7 +417,10 @@ fn open_local_directory(
     if !directory.is_absolute() || !directory.is_dir() {
         return Err("目录不存在或不是绝对路径".into());
     }
-    windowing::launch_target(&directory.to_string_lossy())
+    let target = directory.to_string_lossy().into_owned();
+    windowing::launch_target_async(target)
+        .await
+        .map_err(|e| format!("打开本地目录任务失败: {e}"))
 }
 
 #[tauri::command]

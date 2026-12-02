@@ -637,7 +637,7 @@ export async function showSettingsDialog(): Promise<void> {
           <div style="font-size:13px;color:var(--text-dim);line-height:1.8;">
             <p><strong style="color:var(--text);">wterm</strong> — 高性能、设计驱动的现代化 SSH 与终端工作台。</p>
             <p>基于 Rust (Tauri 2) + xterm.js + russh 构建，支持高性能 PTY、ZMODEM (rz/sz)、多通道复用及左右多屏分屏。</p>
-            <p style="margin-top:12px;font-size:12px;">版本: v0.1.6</p>
+            <p style="margin-top:12px;font-size:12px;">版本: v0.1.7</p>
           </div>
         </section>
       </main>

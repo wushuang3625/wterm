@@ -48,6 +48,21 @@ pub(crate) fn launch_target(target: &str) -> Result<(), String> {
     Ok(())
 }
 
+// ShellExecuteExW can wait indefinitely on Explorer or a third-party shell
+// extension. Keep that wait off Tauri's async/UI threads and preserve its result.
+async fn run_shell_open<F>(open: F) -> Result<(), String>
+where
+    F: FnOnce() -> Result<(), String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(open)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(crate) async fn launch_target_async(target: String) -> Result<(), String> {
+    run_shell_open(move || launch_target(&target)).await
+}
+
 #[cfg(target_os = "windows")]
 fn windows_shell_path(target: &str) -> std::borrow::Cow<'_, str> {
     if let Some(unc) = target.strip_prefix(r"\\?\UNC\") {
@@ -175,7 +190,7 @@ pub fn open_downloaded_file(path: String, reveal: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_local_terminal_path(
+pub async fn open_local_terminal_path(
     state: tauri::State<'_, AppState>,
     sid: String,
     path: String,
@@ -259,7 +274,10 @@ pub fn open_local_terminal_path(
     let resolved = resolved
         .canonicalize()
         .map_err(|_| format!("路径不存在: {}", resolved.display()))?;
-    launch_target(&resolved.to_string_lossy())
+    let target = resolved.to_string_lossy().into_owned();
+    launch_target_async(target)
+        .await
+        .map_err(|e| format!("打开本地路径任务失败: {e}"))
 }
 
 #[tauri::command]
@@ -320,7 +338,37 @@ pub fn set_window_effect(
 
 #[cfg(test)]
 mod tests {
-    use super::open_downloaded_file;
+    use super::{open_downloaded_file, run_shell_open};
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn blocked_shell_open_does_not_block_async_caller() {
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let shell_open = tauri::async_runtime::spawn(run_shell_open(move || {
+            started_tx.send(()).unwrap();
+            release_rx.blocking_recv().unwrap();
+            Ok(())
+        }));
+
+        tokio::time::timeout(std::time::Duration::from_secs(1), started_rx)
+            .await
+            .expect("Shell open did not start")
+            .unwrap();
+        // This timer runs on the same async worker while the Shell operation is blocked.
+        tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            tokio::time::sleep(std::time::Duration::from_millis(10)),
+        )
+        .await
+        .expect("Shell open blocked the async caller");
+
+        release_tx.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(1), shell_open)
+            .await
+            .expect("Shell open did not finish")
+            .expect("Shell open task failed")
+            .unwrap();
+    }
 
     #[cfg(target_os = "windows")]
     #[test]

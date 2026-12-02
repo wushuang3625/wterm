@@ -39,7 +39,7 @@ wterm 将本地 Shell、SSH 连接管理、SFTP 文件传输和可选的 AI 助�
 | AI 助手（源码） | 自带 API Key（BYOK），解释与生成命令、总结输出、可选失败诊断；支持停靠面板、本机会话历史及按需展开思考过程。 |
 | Windows 集成 | Windows 11 资源管理器「在 wterm 中打开」，从所选目录启动新窗口；需要满足包身份注册条件。 |
 
-> **版本说明**：当前源码版本 `0.1.6` 包含 AI 助手、本机会话历史、终端插入修复和折叠思考过程。改动与本机验证见 [0.1.6 版本说明](docs/releases-0.1.6.md)；已发布的安装包以 [GitHub Releases](https://github.com/wushuang3625/wterm/releases) 为准，源码完成度与后续规划见 [功能清单](docs/feature-list.md)。
+> **版本说明**：当前源码版本 `0.1.7` 包含 AI 助手、本机会话历史、终端插入修复和折叠思考过程。改动与本机验证见 [0.1.7 版本说明](docs/releases-0.1.7.md)；已发布的安装包以 [GitHub Releases](https://github.com/wushuang3625/wterm/releases) 为准，源码完成度与后续规划见 [功能清单](docs/feature-list.md)。
 
 ## 下载安装
 
@@ -47,11 +47,11 @@ wterm 将本地 Shell、SSH 连接管理、SFTP 文件传输和可选的 AI 助�
 
 | 平台 | 当前说明 |
 | --- | --- |
-| Windows x64 | 推荐 NSIS（`.exe`）；可下载的包以对应 Release 为准，本机 `0.1.6` 构建提供 NSIS 安装包。 |
+| Windows x64 | 推荐 NSIS（`.exe`）；可下载的包以对应 Release 为准，本机 `0.1.7` 构建提供 NSIS 安装包。 |
 | Windows ARM64 | Explorer 扩展构建脚本支持 ARM64；可下载包及验证情况以 Release 为准。 |
 | macOS / Linux | 源码包含平台适配；安装包及目标平台验证情况以 Release 为准。 |
 
-Windows 运行依赖 Microsoft Edge WebView2 Runtime。本机构建的安装程序与 Explorer 身份包未签名；Windows 11 第一层右键菜单需要受系统信任的身份包，或已开启开发者模式的环境。NSIS 尝试自动注册，MSI 需手动注册；菜单注册失败不影响主程序安装。详见 [版本说明](docs/releases-0.1.6.md) 和 [资源管理器集成](docs/windows-explorer.md)。
+Windows 运行依赖 Microsoft Edge WebView2 Runtime。本机构建的安装程序与 Explorer 身份包未签名；Windows 11 第一层右键菜单需要受系统信任的身份包，或已开启开发者模式的环境。NSIS 尝试自动注册，MSI 需手动注册；菜单注册失败不影响主程序安装。详见 [版本说明](docs/releases-0.1.7.md) 和 [资源管理器集成](docs/windows-explorer.md)。
 
 ## 快速开始
 

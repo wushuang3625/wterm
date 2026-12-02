@@ -39,7 +39,7 @@ wterm brings local shells, SSH connection management, SFTP transfers, and an opt
 | AI assistant (source) | Bring your own API key (BYOK); explain and generate commands, summarize output, optionally diagnose failures, and keep local conversations in a docked panel with collapsible thinking content. |
 | Windows integration | “Open in wterm” in the Windows 11 Explorer context menu; opens a new window in the selected directory and requires package identity registration. |
 
-> **Version note:** Source version `0.1.6` includes the AI assistant, local conversation history, terminal insertion fixes, and collapsible thinking content. See the [0.1.6 notes](docs/releases-0.1.6.md) for changes and local validation. Published packages are listed on [GitHub Releases](https://github.com/wushuang3625/wterm/releases); implementation status and plans are tracked in the [feature checklist](docs/feature-list.md).
+> **Version note:** Source version `0.1.7` includes the AI assistant, local conversation history, terminal insertion fixes, and collapsible thinking content. See the [0.1.7 notes](docs/releases-0.1.7.md) for changes and local validation. Published packages are listed on [GitHub Releases](https://github.com/wushuang3625/wterm/releases); implementation status and plans are tracked in the [feature checklist](docs/feature-list.md).
 
 ## Installation
 
@@ -47,11 +47,11 @@ Visit [GitHub Releases](https://github.com/wushuang3625/wterm/releases) and choo
 
 | Platform | Status |
 | --- | --- |
-| Windows x64 | NSIS (`.exe`) is recommended. See the corresponding Release for available packages; the local `0.1.6` build provides an NSIS installer. |
+| Windows x64 | NSIS (`.exe`) is recommended. See the corresponding Release for available packages; the local `0.1.7` build provides an NSIS installer. |
 | Windows ARM64 | Explorer build scripts support ARM64; consult the Release for available packages and validation status. |
 | macOS / Linux | Platform adaptations exist in source; consult the Release for packages and target-platform validation. |
 
-Windows requires Microsoft Edge WebView2 Runtime. The local installers and Explorer identity package are unsigned. The Windows 11 top-level context menu requires a trusted identity package or an environment with Developer Mode already enabled. NSIS attempts registration automatically; MSI requires manual registration. Registration failure does not prevent the application from being installed. See the [release notes](docs/releases-0.1.6.md) and [Explorer guide](docs/windows-explorer.md).
+Windows requires Microsoft Edge WebView2 Runtime. The local installers and Explorer identity package are unsigned. The Windows 11 top-level context menu requires a trusted identity package or an environment with Developer Mode already enabled. NSIS attempts registration automatically; MSI requires manual registration. Registration failure does not prevent the application from being installed. See the [release notes](docs/releases-0.1.7.md) and [Explorer guide](docs/windows-explorer.md).
 
 ## Quick start
 
