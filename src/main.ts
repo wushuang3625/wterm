@@ -91,7 +91,7 @@ app.innerHTML = `
     </button>
     <button id="split-broadcast" class="tb-btn" hidden>广播输入</button><div class="window-controls">
       <button id="window-minimize" aria-label="最小化" title="最小化"><svg viewBox="0 0 12 12" aria-hidden="true"><line x1="2.5" y1="6" x2="9.5" y2="6"/></svg></button>
-      <button id="window-maximize" aria-label="最大化或还原" title="最大化 / 还原"><svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7"/></svg></button>
+      <button id="window-maximize" aria-label="最大化" title="最大化" data-window-state="normal"><svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7"/></svg></button>
       <button id="window-close" aria-label="关闭窗口" title="关闭"><svg viewBox="0 0 12 12" aria-hidden="true"><line x1="3" y1="3" x2="9" y2="9"/><line x1="9" y1="3" x2="3" y2="9"/></svg></button>
     </div>
   </div>
@@ -1525,6 +1525,33 @@ document.querySelector("#search-input")!.addEventListener("keydown", (e: any) =>
 
 document.querySelector("#btn-add")!.addEventListener("click", () => void newLocalSession());
 document.querySelector("#btn-add-menu")!.addEventListener("click", (e) => void showAddMenu(e as MouseEvent));
+const appWindow = getCurrentWindow();
+const maximizeBtn = document.querySelector<HTMLButtonElement>("#window-maximize")!;
+const MAXIMIZE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7"/></svg>';
+const RESTORE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 4.5V2.5h5v5h-2"/><rect x="2.5" y="4.5" width="5" height="5"/></svg>';
+let lastWindowExpanded = false;
+let windowStateSeq = 0;
+async function syncWindowMaximizeButton(): Promise<void> {
+  const seq = ++windowStateSeq;
+  const [maximized, fullscreen] = await Promise.all([
+    appWindow.isMaximized().catch(() => false),
+    appWindow.isFullscreen().catch(() => false),
+  ]);
+  if (seq !== windowStateSeq) return;
+  const expanded = Boolean(maximized || fullscreen);
+  if (expanded === lastWindowExpanded) return;
+  lastWindowExpanded = expanded;
+  maximizeBtn.innerHTML = expanded ? RESTORE_ICON : MAXIMIZE_ICON;
+  const label = expanded ? "还原" : "最大化";
+  maximizeBtn.title = label;
+  maximizeBtn.setAttribute("aria-label", label);
+  maximizeBtn.dataset.windowState = expanded ? "expanded" : "normal";
+}
+const toggleWindowMaximize = () => {
+  void appWindow.toggleMaximize()
+    .then(() => syncWindowMaximizeButton())
+    .catch(() => {});
+};
 const titlebar = document.querySelector<HTMLElement>(".titlebar")!;
 const isTitlebarBlank = (target: EventTarget | null) => target instanceof HTMLElement &&
   !target.closest("button, .tab, input, .search-bar");
@@ -1532,7 +1559,7 @@ titlebar.addEventListener("dblclick", event => {
   if (!isTitlebarBlank(event.target)) return;
   event.preventDefault();
   closeCurrentMenu();
-  void getCurrentWindow().toggleMaximize();
+  toggleWindowMaximize();
 });
 let dragOrigin: { x: number; y: number } | undefined;
 titlebar.addEventListener("pointerdown", event => {
@@ -1543,12 +1570,14 @@ window.addEventListener("pointermove", event => {
   if (!event.buttons) { dragOrigin = undefined; return; }
   if (dragOrigin && Math.hypot(event.clientX - dragOrigin.x, event.clientY - dragOrigin.y) > 5) {
     dragOrigin = undefined;
-    void getCurrentWindow().startDragging();
+    void appWindow.startDragging();
   }
 });
-document.querySelector("#window-minimize")!.addEventListener("click", () => void getCurrentWindow().minimize());
-document.querySelector("#window-maximize")!.addEventListener("click", () => void getCurrentWindow().toggleMaximize());
-document.querySelector("#window-close")!.addEventListener("click", () => void getCurrentWindow().close());
+document.querySelector("#window-minimize")!.addEventListener("click", () => void appWindow.minimize());
+maximizeBtn.addEventListener("click", toggleWindowMaximize);
+document.querySelector("#window-close")!.addEventListener("click", () => void appWindow.close());
+void syncWindowMaximizeButton();
+void appWindow.onResized(() => void syncWindowMaximizeButton()).catch(() => {});
 
 async function openCurrentDirectory(session?: TermSession): Promise<void> {
   const s = session ?? (activeId ? sessions.get(activeId) : undefined);

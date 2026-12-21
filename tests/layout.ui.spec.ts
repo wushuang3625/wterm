@@ -248,3 +248,35 @@ test('terminal surface stays inside the app bounds at fullscreen edge heights', 
   expect(metrics.app.scrollHeight).toBeLessThanOrEqual(metrics.app.clientHeight);
   expect(metrics.nodes.every(node => node.bottom <= metrics.app.bottom + 0.5), JSON.stringify(metrics)).toBe(true);
 });
+
+test('window maximize button switches between maximize and restore icons on toggle, double-click, and resize', async ({ page }) => {
+  const btn = page.locator('#window-maximize');
+  await expect(btn).toHaveAttribute('data-window-state', 'normal');
+  await expect(btn).toHaveAttribute('title', '最大化');
+  await expect(btn).toHaveAttribute('aria-label', '最大化');
+  await expect(btn.locator('svg path')).toHaveCount(0);
+
+  await btn.click();
+  await expect(btn).toHaveAttribute('data-window-state', 'expanded');
+  await expect(btn).toHaveAttribute('title', '还原');
+  await expect(btn).toHaveAttribute('aria-label', '还原');
+  await expect(btn.locator('svg path')).toHaveCount(1);
+
+  await page.locator('#tabs-blank').dblclick();
+  await expect(btn).toHaveAttribute('data-window-state', 'normal');
+  await expect(btn.locator('svg path')).toHaveCount(0);
+
+  await page.evaluate(async () => {
+    (window as any).testState.windowFullscreen = true;
+    await (window as any).emitWindowResize(1920, 1080);
+  });
+  await expect(btn).toHaveAttribute('data-window-state', 'expanded');
+  await expect(btn).toHaveAttribute('title', '还原');
+
+  await page.evaluate(async () => {
+    (window as any).testState.windowFullscreen = false;
+    await (window as any).emitWindowResize(1280, 720);
+  });
+  await expect(btn).toHaveAttribute('data-window-state', 'normal');
+  await expect(btn).toHaveAttribute('title', '最大化');
+});

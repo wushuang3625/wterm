@@ -2,9 +2,10 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 window.emitPty = async (sid, text) => emit(`pty-output-${sid}`, Array.from(new TextEncoder().encode(text)));
 window.emitCloseRequest = async () => emit('tauri://close-requested');
+window.emitWindowResize = async (width = 1280, height = 720) => emit('tauri://resize', { width, height });
 mockWindows('main');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-const state = window.testState = { calls: [], authResolve: null, transfers: new Map() };
+const state = window.testState = { calls: [], authResolve: null, transfers: new Map(), windowMaximized: false, windowFullscreen: false };
 state.settingsPath = 'C:\\fixtures\\settings.json';
 state.aiModels = ['deepseek-chat', 'deepseek-reasoner'];
 state.aiRequests = new Map();
@@ -131,6 +132,11 @@ mockIPC(async (command, args) => {
     });
     case 'sftp_transfer_control':
       if (args.action === 'cancel') state.transfers.get(args.transferId)?.reject(new Error('传输已取消'));
+      return;
+    case 'plugin:window|is_maximized': return state.windowMaximized;
+    case 'plugin:window|is_fullscreen': return state.windowFullscreen;
+    case 'plugin:window|toggle_maximize':
+      state.windowMaximized = !state.windowMaximized;
       return;
     default: return;
   }
