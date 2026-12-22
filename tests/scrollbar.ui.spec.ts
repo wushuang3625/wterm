@@ -101,15 +101,19 @@ test('scrollbar thumb moves with viewport scroll and stays draggable during ongo
   expect(bottomY).toBeGreaterThan(0);
 
   // 将 viewport 向上滚动一半
+  await expect.poll(() => pane.locator('.xterm-viewport').evaluate(
+    el => el.scrollHeight - el.clientHeight
+  )).toBeGreaterThan(0);
   await page.evaluate(() => {
     const vp = document.querySelector('.term-pane.active .xterm-viewport') as HTMLElement;
     vp.scrollTop = Math.round((vp.scrollHeight - vp.clientHeight) / 2);
     vp.dispatchEvent(new Event('scroll'));
   });
 
-  await expect.poll(async () => await getThumbY()).toBeLessThan(bottomY);
-  const midY = await getThumbY();
-  expect(midY).toBeGreaterThan(0);
+  await expect.poll(async () => {
+    const midY = await getThumbY();
+    return midY > 0 && midY < bottomY;
+  }).toBe(true);
 
   // 2. 测试“屏幕在持续输出（屏幕在动）时，滚动条可拖动，不卡顿”
   // 持续产生输出

@@ -340,6 +340,8 @@ export function createTerminal(container: HTMLDivElement): {
   image: ImageAddon;
 } {
   const term = new Terminal({
+    // Keep the user's selection when opening the context menu on macOS.
+    rightClickSelectsWord: false,
     fontFamily: configStorage.getItem("wterm_font_family") || "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
     fontSize: Number(configStorage.getItem("wterm_font_size")) || 14,
     lineHeight: Number(configStorage.getItem("wterm_line_height")) || 1.25,
