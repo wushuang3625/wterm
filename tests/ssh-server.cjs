@@ -56,6 +56,13 @@ const server = new Server({ hostKeys: [host.private] }, client => {
         if (!files.has(path) || (flags & O.TRUNC)) files.set(path, Buffer.alloc(0));
         sftp.handle(id, Buffer.from(path));
       });
+      sftp.on('RENAME', (id, from, to) => {
+        if (!files.has(from) || files.has(to)) return sftp.status(id, S.FAILURE);
+        files.set(to,files.get(from));files.delete(from);
+        if(modes.has(from)){modes.set(to,modes.get(from));modes.delete(from);}
+        sftp.status(id,S.OK);
+      });
+      sftp.on('REMOVE',(id,path)=>sftp.status(id,files.delete(path)?S.OK:S.FAILURE));
       sftp.on('STAT', attrs).on('LSTAT', attrs);
       sftp.on('FSTAT', (id, handle) => attrs(id, handle.toString()));
       sftp.on('READ', (id, handle, offset, length) => {
@@ -74,6 +81,26 @@ const server = new Server({ hostKeys: [host.private] }, client => {
       sftp.on('CLOSE', id => sftp.status(id, S.OK));
     });
   }));
+  const listeners = new Map();
+  client.on('request',(accept,reject,kind,info)=>{
+    if(info.bindAddr!=='127.0.0.1')return reject?.();
+    if(kind==='cancel-tcpip-forward'){
+      listeners.get(info.bindPort)?.close();
+      listeners.delete(info.bindPort);return accept();
+    }
+    if(kind!=='tcpip-forward')return reject?.();
+    const listener=net.createServer(socket=>{
+      socket.on('error',()=>socket.destroy());
+      client.forwardOut(info.bindAddr,info.bindPort,'127.0.0.1',socket.remotePort,(err,channel)=>{
+        if(err)return socket.destroy();
+        channel.on('error',()=>socket.destroy());
+        socket.pipe(channel).pipe(socket);
+      });
+    });
+    listener.once('error',()=>reject());
+    listener.listen(info.bindPort,info.bindAddr,()=>{listeners.set(info.bindPort,listener);accept();});
+  });
+  client.on('close',()=>{for(const listener of listeners.values())listener.close();});
   client.on('tcpip', (accept, reject, info) => {
     if (info.destIP !== '127.0.0.1' || info.destPort !== server.address().port) return reject();
     const socket = net.connect(info.destPort, info.destIP, () => {

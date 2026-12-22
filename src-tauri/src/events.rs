@@ -11,6 +11,14 @@ impl EventSink {
     ) -> Self {
         Self(Arc::new(callback))
     }
+    // Avoid allocating a JSON number for each byte of large terminal outputs.
+    pub fn terminal_output(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        if bytes.len() < 256 {
+            return self.emit(name, bytes);
+        }
+        (self.0)(name, serde_json::Value::String(STANDARD.encode(bytes)))
+    }
     pub fn emit(&self, name: &str, payload: impl Serialize) -> Result<(), String> {
         (self.0)(
             name,

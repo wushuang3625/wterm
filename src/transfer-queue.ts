@@ -8,7 +8,10 @@ export interface TransferBackend {
 }
 export class TransferQueue {
   readonly tasks: Transfer[] = [];
-  private active = 0;
+  private reserved = new Set<string>();
+  private get active() {
+    return this.tasks.filter(task => this.reserved.has(task.id) || ["starting","running","cancelling"].includes(task.status)).length;
+  }
   constructor(private backend: TransferBackend, private changed: () => void, private finished: (task: Transfer) => void = () => {}, private concurrency = 2) {}
   add(input: TransferInput): Transfer {
     const task: Transfer = { ...input, id: crypto.randomUUID(), status: "queued", done: 0, total: 0, speed: 0 };
@@ -29,6 +32,12 @@ export class TransferQueue {
       this.changed(); return;
     }
     if (task.status === "starting") return;
+    if (action === "resume") {
+      if (this.active >= this.concurrency) {
+        task.error = "传输名额已满，请先暂停其他任务或等待完成"; this.changed(); return;
+      }
+      this.reserved.add(id);
+    }
     task.busy = true; this.changed();
     try {
       await this.backend.control(task, action);
@@ -38,7 +47,7 @@ export class TransferQueue {
         task.error = undefined;
       }
     } catch (error) { task.error = String(error); }
-    finally { task.busy = false; this.changed(); }
+    finally { this.reserved.delete(id); task.busy = false; this.changed(); this.pump(); }
   }
   retry(id: string): Transfer | undefined {
     const task = this.tasks.find(task => task.id === id);
@@ -63,7 +72,7 @@ export class TransferQueue {
         (task.direction === "download" ? other.direction === "download" && other.local === task.local :
           other.direction === "upload" && other.sid === task.sid && other.remote === task.remote)));
       if (!task) break;
-      this.active++; task.status = "starting"; this.changed();
+      task.status = "starting"; this.changed();
       void this.execute(task);
     }
   }
@@ -74,6 +83,6 @@ export class TransferQueue {
     } catch (error) {
       task.status = task.status === "cancelling" || String(error).includes("传输已取消") ? "cancelled" : "failed";
       task.error = String(error);
-    } finally { task.speed = 0; this.active--; this.changed(); this.pump(); }
+    } finally { task.speed = 0; this.changed(); this.pump(); }
   }
 }

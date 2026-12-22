@@ -13,6 +13,7 @@ export interface AiPanelDeps {
   getConnection: () => AiConnection;
   getKnownConnections: () => Promise<AiConnection[]>;
   getSelection: () => string;
+  executeCommand?: (sid:string, text:string)=>Promise<void>;
   insertIntoTerminal: (text: string) => Promise<void>;
   canInsert?: () => boolean;
   focusTerminal?: () => void;
@@ -20,9 +21,16 @@ export interface AiPanelDeps {
   openSettings: () => void;
 }
 interface AiChunk { started?: boolean; activity?: 'thinking' | 'tool_request'; toolName?: string; delta?: string; reasoningDelta?: string; error?: string; done: boolean }
-interface RunningRequest { id: string; conversation: AiConversation; message: AiMessage; startedAt: number; phase: string }
+interface RunningRequest { auto?: {sid:string; conversation:string}; id: string; conversation: AiConversation; message: AiMessage; startedAt: number; phase: string }
 
 export class AiPanel {
+  private auto?: {sid:string;conversation:string};
+  private autoButton!: HTMLButtonElement;
+  private disarm(){
+    this.auto=undefined;
+    this.autoButton.textContent='自动执行';
+    this.autoButton.setAttribute('aria-pressed','false');
+  }
   private panel: HTMLElement;
   private windowLayout: AiWindow;
   private historyView: AiHistoryView;
@@ -88,7 +96,7 @@ export class AiPanel {
         <div class="ai-quick" hidden><button class="st ai-quick-explain" type="button">解释选中</button><button class="st ai-quick-summarize" type="button">总结选中</button></div>
         <div class="ai-activity" role="status" hidden><span class="ai-spinner" aria-hidden="true"></span><span class="ai-activity-label"></span><span class="ai-activity-time"></span></div>
         <div class="ai-composer"><textarea class="ai-input" rows="2" spellcheck="false" aria-label="输入 AI 问题" placeholder="输入问题，或描述想让命令完成的操作"></textarea>
-          <div class="ai-composer-actions"><span class="ai-privacy" title="发送输入、显式附带的上下文及有限对话历史">直连所选服务商</span><button class="btn primary ai-send" type="button">发送</button><button class="btn ai-stop" type="button" hidden>停止</button></div></div>
+          <div class="ai-composer-actions"><span class="ai-privacy" title="发送输入、显式附带的上下文及有限对话历史">直连所选服务商</span><button class="st ai-auto" type="button" aria-pressed="false" title="当前会话自动执行常用查询命令">自动执行</button><button class="btn primary ai-send" type="button">发送</button><button class="btn ai-stop" type="button" hidden>停止</button></div></div>
       </section></div><div class="ai-history-error" role="alert" hidden><span></span><button class="st" type="button">重试保存</button></div>`;
     const query = <T extends HTMLElement>(selector: string) => this.panel.querySelector<T>(selector)!;
     this.activity = query('.ai-activity'); this.activityLabel = query('.ai-activity-label'); this.activityTime = query('.ai-activity-time');
@@ -109,6 +117,16 @@ export class AiPanel {
     this.historyButton.onclick = () => { this.toggleHistory(!this.panel.classList.contains('ai-history-open')); this.windowLayout.layout(); };
     query<HTMLButtonElement>('.ai-close').onclick = () => this.close();
     query<HTMLButtonElement>('.ai-new').onclick = () => this.newChat();
+    this.autoButton=query('.ai-auto');
+    this.autoButton.onclick=()=>{
+      if(this.auto){this.disarm();return;}
+      const sid=this.deps.getSessionId();
+      if(!sid || this.preview || !this.insertionAllowed())return;
+      if(!confirm('仅授权当前对话和终端。普通聊天回复中只有一个代码块且命令为 pwd、whoami、hostname、uptime、ls、ls -la、df -h、free -h 或 Get-Location 时，将直接执行。切换终端、对话或收起面板即停止授权。'))return;
+      this.auto={sid,conversation:this.conversation.id};
+      this.autoButton.textContent='停止自动执行';
+      this.autoButton.setAttribute('aria-pressed','true');
+    };
     this.sendButton.onclick = () => void this.send('chat', this.input.value.trim()); this.stopButton.onclick = () => this.stop();
     this.modelSelect.onchange = () => { setAiActiveModel(this.modelSelect.value); this.conversation.model = this.modelSelect.value; this.store.touch(this.conversation); };
     this.input.oninput = () => this.saveDraft();
@@ -293,7 +311,7 @@ export class AiPanel {
 
   sessionChanged(id: string | null): void {
     if (id === this.sessionId) { this.updateInsertButtons(); return; }
-    this.saveDraft(); this.sessionId = id;
+    this.disarm(); this.saveDraft(); this.sessionId = id;
     if (this.loaded) void this.restoreConnection();
   }
 
@@ -331,6 +349,7 @@ export class AiPanel {
     }
     this.messagesEl.replaceChildren();
     const value = this.displayed();
+    if(this.auto && (this.preview || this.auto.conversation!==value.id))this.disarm();
     for (const message of value.messages) {
       if (message.role === 'assistant' && message.status === 'generating' && !message.content && !message.reasoning) continue;
       const bubble = this.appendMessage(message.role, message.content || (message.role === 'user' ? '分析选中内容' : ''));
@@ -439,7 +458,20 @@ export class AiPanel {
         finally { this.updateInsertButtons(); }
       };
       const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'st'; copy.textContent = '复制'; copy.onclick = () => void navigator.clipboard.writeText(code).catch(() => {});
-      actions.append(insert, copy); pre.append(actions, feedback);
+      const execute=document.createElement('button');
+      execute.type='button';execute.className='st ai-execute';execute.textContent='执行';
+      execute.disabled=!canInsertCommand(code);
+      execute.onclick=async()=>{
+        const sid=this.deps.getSessionId();
+        if(!sid || !this.deps.executeCommand || this.preview || conversationId!==this.conversation.id || !this.insertionAllowed()){
+          feedback.textContent='请先回到原会话';return;
+        }
+        execute.disabled=true;
+        try{await this.deps.executeCommand(sid,code);feedback.textContent='命令已提交';}
+        catch(e){feedback.textContent=String(e);}
+        finally{execute.disabled=false;}
+      };
+      actions.append(insert, execute, copy); pre.append(actions, feedback);
     }
     this.updateInsertButtons();
   }
@@ -505,6 +537,8 @@ export class AiPanel {
     if (userContent.length > 16_000) { const error = this.appendMessage('assistant', '输入过长，请缩小内容范围（最多 16000 字符）'); error.classList.add('ai-error'); return; }
     const config = aiConfig(); const model = this.modelSelect.value;
     const messages = buildMessages(action, userContent, completedTurns(conversation));
+    const auto=action==='chat' && !retry && this.auto?.conversation===conversation.id ? this.auto : undefined;
+    if(auto) messages[0].content+=' 用户授权了一次回复中的单条查询命令。仅在用户请求执行查询时，给出唯一代码块，内容限 pwd、whoami、hostname、uptime、ls、ls -la、df -h、free -h、Get-Location 之一。其他情况正常回答。';
     const makeMessage = (role: 'user' | 'assistant', content: string, status: AiMessage['status']): AiMessage => ({ id: crypto.randomUUID(), role, content, status, createdAt: Date.now(), context: '', action, model, provider: config.baseUrl, error: '' });
     const user = retry?.user || makeMessage('user', input.trim(), 'complete'); user.context = context;
     const answer = retry?.answer || makeMessage('assistant', '', 'generating');
@@ -515,7 +549,7 @@ export class AiPanel {
     if (!retry) conversation.messages.push(user, answer);
     conversation.model = model; conversation.updatedAt = Date.now();
     if (!retry) { conversation.draft = ''; conversation.selection = ''; }
-    const request: RunningRequest = { id: crypto.randomUUID(), conversation, message: answer, startedAt: Date.now(), phase: '正在连接服务' };
+    const request: RunningRequest = { auto, id: crypto.randomUUID(), conversation, message: answer, startedAt: Date.now(), phase: '正在连接服务' };
     this.running.set(conversation.id, request); this.store.touch(conversation); this.renderConversation();
     const channel = new Channel<AiChunk>();
     channel.onmessage = chunk => {
@@ -545,6 +579,15 @@ export class AiPanel {
   }
 
   private finishRequest(request: RunningRequest, status: 'complete' | 'error', error = ''): void {
+    const grant=request.auto;
+    const body=request.message.content.trim();
+    const match=/^\x60{3}(?:bash|sh|shell|powershell|pwsh)?\r?\n(pwd|whoami|hostname|uptime|ls|ls -la|df -h|free -h|Get-Location)\r?\n\x60{3}$/i.exec(body);
+    if(status==='complete' && grant && grant===this.auto && match && this.isOpen() && !this.preview &&
+        this.conversation===request.conversation && grant.sid===this.deps.getSessionId() && this.insertionAllowed() && this.deps.executeCommand){
+      const key=request.message.id+':0';
+      const note=(text:string,error=false)=>{this.insertFeedback.set(key,{text,error,pending:false});this.updateInsertButtons();};
+      void this.deps.executeCommand(grant.sid,match[1]).then(()=>note('已自动提交'),e=>note(String(e),true));
+    }
     request.message.status = status; request.message.error = error; request.conversation.updatedAt = Date.now();
     this.running.delete(request.conversation.id); this.store.touch(request.conversation); void this.store.flush();
     if (this.isDisplayed(request.conversation)) this.renderConversation(); else { this.updateControls(); this.renderHistory(); }
@@ -596,6 +639,7 @@ export class AiPanel {
     this.stopAll(); this.collapse();
   }
   private collapse(): void {
+    this.disarm();
     this.saveDraft(); this.historyView.closeMenu(); void this.store.flush(); this.panel.classList.remove('open'); this.windowLayout.layout();
     document.querySelector('#btn-ai')?.setAttribute('aria-expanded', 'false');
     this.deps.focusTerminal?.();

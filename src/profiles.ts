@@ -67,11 +67,18 @@ export async function renderProfiles(): Promise<void> {
     bucket.push(profile);
     grouped.set(group, bucket);
   }
+  const branches = new Map<string, HTMLElement>();
   for (const [group, profiles] of grouped) {
-    const heading = document.createElement("div");
-    heading.className = "profile-group-heading";
-    heading.textContent = group;
-    list.appendChild(heading);
+    let parent: HTMLElement = list, path = "";
+    for (const part of group.split("/").map(v=>v.trim()).filter(Boolean)) {
+      path += "/" + part;
+      if (!branches.has(path)) {
+        const node = document.createElement("details"), title = document.createElement("summary");
+        title.className="profile-group-heading"; title.textContent=part; node.open=true;
+        node.append(title);parent.append(node); branches.set(path,node);
+      }
+      parent=branches.get(path)!;
+    }
     for (const p of profiles) {
       const el = document.createElement("div");
       el.className = "session-item";
@@ -87,7 +94,7 @@ export async function renderProfiles(): Promise<void> {
       el.querySelector<HTMLDivElement>(".sub")!.textContent =
         `${p.username}@${p.host}:${p.port}${p.identity_file ? " 🔑" : ""}${tags}`;
       el.onclick = () => { void connectProfile(p); };
-      list.appendChild(el);
+      parent.appendChild(el);
     }
   }
 
@@ -637,7 +644,7 @@ export async function showSettingsDialog(): Promise<void> {
           <div style="font-size:13px;color:var(--text-dim);line-height:1.8;">
             <p><strong style="color:var(--text);">wterm</strong> — 高性能、设计驱动的现代化 SSH 与终端工作台。</p>
             <p>基于 Rust (Tauri 2) + xterm.js + russh 构建，支持高性能 PTY、ZMODEM (rz/sz)、多通道复用及左右多屏分屏。</p>
-            <p style="margin-top:12px;font-size:12px;">版本: v0.1.8</p>
+            <p style="margin-top:12px;font-size:12px;">版本: v0.1.9</p>
           </div>
         </section>
       </main>

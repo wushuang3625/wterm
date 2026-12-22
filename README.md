@@ -4,6 +4,7 @@
   <p><strong>A desktop workspace for local terminals, SSH, and SFTP.</strong></p>
   <p>
     <a href="https://github.com/wushuang3625/wterm/releases"><img src="https://img.shields.io/github/v/release/wushuang3625/wterm?style=flat-square" alt="GitHub release" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License: Apache-2.0" /></a>
     <img src="https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square" alt="Tauri 2" />
     <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&amp;logo=typescript&amp;logoColor=white" alt="TypeScript" />
     <img src="https://img.shields.io/badge/Rust-000000?style=flat-square&amp;logo=rust&amp;logoColor=white" alt="Rust" />
@@ -39,7 +40,7 @@ wterm brings local shells, SSH connection management, SFTP transfers, and an opt
 | AI assistant (source) | Bring your own API key (BYOK); explain and generate commands, summarize output, optionally diagnose failures, and keep local conversations in a docked panel with collapsible thinking content. |
 | Windows integration | “Open in wterm” in the Windows 11 Explorer context menu; opens a new window in the selected directory and requires package identity registration. |
 
-> **Version note:** Source version `0.1.8` includes the AI assistant, local conversation history, terminal insertion fixes, collapsible thinking content, and dynamic maximize/restore titlebar icon sync. See the [0.1.8 notes](docs/releases-0.1.8.md) for changes and local validation. Published packages are listed on [GitHub Releases](https://github.com/wushuang3625/wterm/releases); implementation status and plans are tracked in the [feature checklist](docs/feature-list.md).
+> **Source version 0.1.9** adds SSH forwarding, named workspaces, recursive SFTP transfers and opt-in AI execution. See the [workbench guide](docs/workbench-update.md) and [published packages](https://github.com/wushuang3625/wterm/releases).
 
 ## Installation
 
@@ -81,7 +82,7 @@ Open the AI assistant settings, choose a provider or custom endpoint and protoco
 - **Conversation history:** Conversations are saved locally. Browse all conversations or group by connection; click to preview and continue editing, double-click or press Enter to activate, and use the context menu to rename, pin, or delete. Multiple conversations can generate replies simultaneously and show progress in the sidebar.
 - **Thinking content:** When the provider returns thinking text or a summary, a section above the answer stays collapsed by default. Expand it to follow updates. The content is saved with the conversation and excluded from subsequent model prompts.
 - **Failure diagnosis:** Off by default. When enabled, it analyzes explicitly reported nonzero exits in the active session, including up to the last 6000 characters of that command’s output. Local PowerShell reports exit codes; remote shells need exit markers. The current cmd integration does not report exit codes.
-- **Request control:** Streaming responses, activity status, independent cancellation, and retries are supported. Switching terminal tabs keeps requests running. There is no tool executor; users review and execute suggestions themselves.
+- **Request control:** Streaming responses, activity status, independent cancellation, and retries are supported. Switching terminal tabs keeps requests running. Use Run to submit a single line at an idle OSC 133 prompt. Optional automatic execution covers a limited set of queries and stops when you change tabs or conversations or collapse the panel.
 
 The Rust backend connects directly to the configured endpoint. API keys are stored in the system credential store separately for each endpoint and protocol. Requests may contain your input, explicitly attached terminal excerpts, and limited conversation history. Automatic diagnosis also sends the failed command, exit code, and limited output, with best-effort credential redaction. Redaction cannot cover every sensitive value. Local AI transcripts are stored without encryption and may contain terminal excerpts. Providers may charge for API usage. See the [AI implementation notes](docs/ai-review.md) for validation scope.
 
@@ -197,10 +198,10 @@ wterm/
 ## Known limitations
 
 - SSH config does not expand `Include`, `Match`, or wildcard `Host` defaults, and does not execute `ProxyCommand`. PuTTY import is not implemented.
-- ssh-agent does not support certificate identities, Pageant, or agent forwarding. Port forwarding and Mosh are not implemented.
-- SFTP does not support recursive directory transfers, archive operations, dragging files out to the system file manager, or resuming across disconnects / restarts. Pausing continues only within the current connection. Retrying starts over; partial destination files may remain.
-- WebDAV / Gist sync, theme imports, Workspace combinations, and session migration between windows are not implemented.
-- AI has no tool executor; real-provider validation and formal release remain pending. JumpServer, system agents, different SFTP servers, and Explorer integration need target-environment validation.
+- ssh-agent does not support certificate identities, Pageant, or agent forwarding. Ctrl+K offers local, remote and dynamic SOCKS5 forwarding. Mosh is not implemented.
+- SFTP can copy directory trees into a new destination. It does not support archive operations, dragging files out to the system file manager, or resuming across disconnects / restarts. Pausing continues only within the current connection. Retrying starts over; partial destination files may remain.
+- WebDAV / Gist sync, theme imports, and session migration between windows are not implemented.
+- AI automatic execution is off by default. Real-provider validation and formal release remain pending. JumpServer, system agents, different SFTP servers, and Explorer integration need target-environment validation.
 
 ## Contributing
 
@@ -210,4 +211,8 @@ Include the application version, operating system, reproduction steps, expected 
 
 ## License
 
-The repository does not currently include a standalone `LICENSE` file. MIT / Apache-2.0 appear as candidates in the feature plan, not as an adopted project license. The maintainer still needs to specify the licensing terms.
+Copyright 2026 wterm contributors.
+
+wterm is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the project notice.
+
+Third-party components retain their respective licenses and copyright notices; the project's license does not replace them.

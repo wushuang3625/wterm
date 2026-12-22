@@ -95,7 +95,16 @@ fn validate(settings: &BTreeMap<String, String>) -> Result<(), String> {
 
 #[tauri::command]
 pub fn load_app_settings() -> Result<Option<BTreeMap<String, String>>, String> {
-    let path = path()?;
+    let file = path()?;
+    read_settings(file.clone()).or_else(|err| {
+        match read_settings(file.with_extension("json.bak")) {
+            Ok(Some(saved)) => Ok(Some(saved)),
+            _ => Err(err),
+        }
+    })
+}
+
+fn read_settings(path: PathBuf) -> Result<Option<BTreeMap<String, String>>, String> {
     let content = match std::fs::read_to_string(&path) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -116,6 +125,22 @@ pub fn save_app_settings(settings: BTreeMap<String, String>) -> Result<(), Strin
     write_settings(&path()?, settings)
 }
 
+fn atomic_save(path: &std::path::Path, content: String) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut file = std::fs::File::create_new(&tmp)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
+}
+
 fn write_settings(path: &PathBuf, settings: BTreeMap<String, String>) -> Result<(), String> {
     std::fs::create_dir_all(path.parent().ok_or("无效设置目录")?)
         .map_err(|error| error.to_string())?;
@@ -124,7 +149,15 @@ fn write_settings(path: &PathBuf, settings: BTreeMap<String, String>) -> Result<
         settings,
     })
     .map_err(|error| error.to_string())?;
-    std::fs::write(path, format!("{content}\n")).map_err(|error| format!("保存设置失败: {error}"))
+    if let Ok(old) = std::fs::read_to_string(path) {
+        if serde_json::from_str::<SettingsFile>(&old)
+            .is_ok_and(|v| v.version == 1 && validate(&v.settings).is_ok())
+        {
+            atomic_save(&path.with_extension("json.bak"), old)
+                .map_err(|e| format!("备份设置失败: {e}"))?;
+        }
+    }
+    atomic_save(path, format!("{content}\n")).map_err(|error| format!("保存设置失败: {error}"))
 }
 
 #[tauri::command]
@@ -160,15 +193,47 @@ pub fn set_app_settings_path(
             path: target.to_string_lossy().into_owned(),
         })
         .map_err(|error| error.to_string())?;
-        std::fs::write(pointer, format!("{content}\n"))
+        atomic_save(&pointer, format!("{content}\n"))
             .map_err(|error| format!("保存配置文件路径失败: {error}"))?;
     }
     get_app_settings_path()
 }
 
+/// Adopt an existing preferences file without overwriting it.
+#[tauri::command]
+pub fn use_shared_settings(file: String) -> Result<(), String> {
+    let target = validate_path(&file)?;
+    read_settings(target.clone())?.ok_or("配置文件不存在")?;
+    let pointer = location_path();
+    std::fs::create_dir_all(config_dir()).map_err(|e| e.to_string())?;
+    let content = serde_json::to_string_pretty(&SettingsLocationFile {
+        version: 1,
+        path: target.to_string_lossy().into_owned(),
+    })
+    .map_err(|e| e.to_string())?;
+    atomic_save(&pointer, content).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::validate_path;
+
+    #[test]
+    fn preferences_keep_previous_valid_revision() {
+        let file = std::env::temp_dir().join(format!("{}.json", uuid::Uuid::new_v4()));
+        let backup = file.with_extension("json.bak");
+        let first =
+            std::collections::BTreeMap::from([("wterm_theme".to_owned(), "dark".to_owned())]);
+        super::write_settings(&file, first.clone()).unwrap();
+        super::write_settings(&file, Default::default()).unwrap();
+        assert_eq!(super::read_settings(backup.clone()).unwrap(), Some(first));
+        assert_eq!(
+            super::read_settings(file.clone()).unwrap(),
+            Some(Default::default())
+        );
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_file(backup).unwrap();
+    }
 
     #[test]
     fn custom_path_must_be_absolute_json_and_cannot_replace_other_config() {

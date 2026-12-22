@@ -38,6 +38,8 @@ export interface TermSession {
   status: SessionStatus;
   unlisteners: UnlistenFn[];
   zmodem?: ZmodemHandler;
+  promptReady?: boolean;
+  executeInput?: (text:string) => Promise<void>;
   pasteInput?: (text: string) => Promise<void>;
   profile?: SshProfile;
   localShell?: string | null;
@@ -797,6 +799,7 @@ export async function bindSessionIO(
   });
   const osc133 = term.parser.registerOscHandler(133, value => {
     const [marker, exitCode] = value.split(";");
+    session.promptReady = marker === 'B';
     if (marker === 'A') blocks.promptStart();
     else if (marker === 'B') blocks.promptEnd();
     else if (marker === "C") commandStartedAt = Date.now();
@@ -825,7 +828,7 @@ export async function bindSessionIO(
     return operation;
   };
   const send = (data: number[]) => enqueueInput(() => invoke<void>("write_session_bytes", { id, data }));
-  const zmodem = createZmodemHandler(term, send, {
+  const makeHandler = () => createZmodemHandler(term, send, {
     onState: active => {
       transferStatus.hidden = !active;
     },
@@ -833,15 +836,22 @@ export async function bindSessionIO(
       return getCurrentWindow().setCursorVisible(true).catch(() => {});
     },
   });
+  let zmodem = makeHandler();
   transferStatus.onclick = () => zmodem.cancel();
   session.zmodem = zmodem;
 
-  const decoder = new TextDecoder();
+  let decoder = new TextDecoder();
   let notificationTail = "";
   session.unlisteners.push(
-    await listen<number[]>(`pty-output-${id}`, (e) => {
-      const u8 = new Uint8Array(e.payload);
-      if (!zmodem.isActive()) {
+    await listen<number[] | string>(`pty-output-${id}`, (e) => {
+      const payload = e.payload;
+      let u8: Uint8Array;
+      if (typeof payload === "string") {
+        const raw = atob(payload);
+        u8 = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) u8[i] = raw.charCodeAt(i);
+      } else u8 = new Uint8Array(payload);
+      if (!zmodem.isActive() && configStorage.getItem("wterm_notify_keywords")?.trim()) {
         const text = decoder.decode(u8, { stream: true });
         notificationTail = (notificationTail + text).slice(-4096);
         scanKeywordNotification(session.title, notificationTail);
@@ -855,8 +865,12 @@ export async function bindSessionIO(
   );
   session.unlisteners.push(
     await listen(`pty-closed-${id}`, () => {
+      session.promptReady = false;
       session.status = "closed";
       zmodem.dispose();
+      session.zmodem = zmodem = makeHandler();
+      decoder = new TextDecoder();
+      notificationTail = '';
       term.write("\r\n\x1b[90m[会话已结束]\x1b[0m\r\n");
       if (!session.manualClose) notifyDisconnect(session.title);
       onStateChange("closed");
@@ -865,6 +879,7 @@ export async function bindSessionIO(
 
   let broadcastWrites = Promise.resolve();
   term.onData(data => {
+    session.promptReady = false;
     if (zmodem.isActive()) {
       if (data.includes("\x03")) zmodem.cancel();
       return;
@@ -886,7 +901,18 @@ export async function bindSessionIO(
   term.onResize(({ cols, rows }) => {
     invoke("resize_session", { id, cols, rows }).catch(() => {});
   });
+  session.executeInput = text => enqueueInput(async () => {
+    if (!session.promptReady || session.status !== 'connected' || zmodem.isActive() ||
+        !session.pane.classList.contains('active') || term.buffer.active.type !== 'normal')
+      throw Error('请切换到有 OSC 133 提示符的空闲终端');
+    session.promptReady = false;
+    blocks.revealTerminal();
+    blocks.input(text + '\r');
+    commandStartedAt = Date.now();
+    await invoke('insert_terminal_input',{id,text,bracketed:term.modes.bracketedPasteMode,execute:true});
+  });
   session.pasteInput = async text => {
+    session.promptReady = false;
     if (session.status !== 'connected' || zmodem.isActive()) throw new Error('请先选择一个可输入的终端会话');
     blocks.revealTerminal(); term.clearSelection(); term.scrollToBottom(); term.focus();
     // AI insertion uses the native input path directly, without synthesizing a

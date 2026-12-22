@@ -22,7 +22,11 @@ pub struct HostKeyChallenge {
 }
 
 /// SSH 主机密钥校验器：优先校验 ~/.ssh/known_hosts；未知主机必须显式确认。
+pub type Incoming = (Channel<client::Msg>, client::ChannelOpenHandle);
+pub type Forwarded = Arc<Mutex<HashMap<u32, tokio::sync::mpsc::Sender<Incoming>>>>;
+
 pub struct SshHandler {
+    forwarded: Forwarded,
     pub host: String,
     pub port: u16,
     request_prefix: String,
@@ -32,6 +36,24 @@ pub struct SshHandler {
 
 impl client::Handler for SshHandler {
     type Error = anyhow::Error;
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<client::Msg>,
+        address: &str,
+        port: u32,
+        _: &str,
+        _: u32,
+        reply: client::ChannelOpenHandle,
+        _: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        if address == "127.0.0.1" {
+            if let Some(sender) = self.forwarded.lock().unwrap().get(&port) {
+                let _ = sender.try_send((channel, reply));
+            }
+        }
+        Ok(())
+    }
 
     async fn check_server_key(
         &mut self,
@@ -184,6 +206,7 @@ pub async fn connect(
         opts.passphrase.clone(),
     ));
     let mut final_handle = None;
+    let forwarded = Forwarded::default();
     let count = endpoints.len();
     for (index, (host, port, username, auth, private_key, mut password, mut passphrase)) in
         endpoints.into_iter().enumerate()
@@ -191,6 +214,11 @@ pub async fn connect(
         let prefix = format!("{id}-hop{index}");
         let endpoint = format!("{username}@{host}:{port}");
         let handler = SshHandler {
+            forwarded: if index + 1 == count {
+                forwarded.clone()
+            } else {
+                Default::default()
+            },
             host: host.clone(),
             port,
             request_prefix: prefix.clone(),
@@ -346,10 +374,10 @@ pub async fn connect(
                 msg = channel.wait() => {
                     match msg {
                         Some(ChannelMsg::Data { ref data }) => {
-                            let _ = app.emit(&event_name, data.to_vec());
+                            let _ = app.terminal_output(&event_name, data);
                         }
                         Some(ChannelMsg::ExtendedData { ref data, ext }) if ext == 1 => {
-                            let _ = app.emit(&event_name, data.to_vec());
+                            let _ = app.terminal_output(&event_name, data);
                         }
                         Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
                         _ => {}
@@ -361,6 +389,7 @@ pub async fn connect(
     });
 
     let kind = SessionKind::Ssh {
+        forwarded,
         cmd_tx,
         handle,
         routes,
@@ -417,10 +446,15 @@ pub async fn connect_on_existing(
     cols: u16,
     rows: u16,
 ) -> anyhow::Result<()> {
-    let (handle, routes) = {
+    let (handle, routes, forwarded) = {
         let sessions = state.sessions.lock().unwrap();
         match sessions.get(source_id) {
-            Some(SessionKind::Ssh { handle, routes, .. }) => (handle.clone(), routes.clone()),
+            Some(SessionKind::Ssh {
+                handle,
+                routes,
+                forwarded,
+                ..
+            }) => (handle.clone(), routes.clone(), forwarded.clone()),
             _ => return Err(anyhow!("源会话不存在或不是 SSH 会话")),
         }
     };
@@ -469,10 +503,10 @@ pub async fn connect_on_existing(
                 msg = channel.wait() => {
                     match msg {
                         Some(ChannelMsg::Data { ref data }) => {
-                            let _ = app.emit(&event_name, data.to_vec());
+                            let _ = app.terminal_output(&event_name, data);
                         }
                         Some(ChannelMsg::ExtendedData { ref data, ext }) if ext == 1 => {
-                            let _ = app.emit(&event_name, data.to_vec());
+                            let _ = app.terminal_output(&event_name, data);
                         }
                         Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
                         _ => {}
@@ -484,6 +518,7 @@ pub async fn connect_on_existing(
     });
 
     let kind = SessionKind::Ssh {
+        forwarded,
         cmd_tx,
         handle,
         routes,

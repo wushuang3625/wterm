@@ -95,8 +95,10 @@ test('SSH history is visible before authentication and is isolated when restored
   await expect(page.locator('.tab')).toHaveCount(3);
   await expect.poll(() => page.evaluate(key => localStorage.getItem(key), workspaceKey)).toContain('ssh-two-history');
   await page.reload();
-  await expect(page.locator('.tab .connecting')).toHaveCount(1);
-  await expect(page.locator('.term-pane:visible .xterm-rows')).toContainText('ssh-one-history');
+  // Both restored panes exist before authentication, with the last active tab selected.
+  await expect(page.locator('.tab .connecting')).toHaveCount(2);
+  await expect(page.locator('.term-pane:visible .xterm-rows')).toContainText('ssh-two-history');
+  await expect(page.locator('.auth-dialog')).toBeVisible();
   await expect(page.locator('.term-pane:visible .xterm-rows')).toContainText('正在连接');
   expect(await page.evaluate(() => (window as any).testState.calls.filter(c => c.command === 'spawn_ssh').length)).toBe(1);
   await page.evaluate(() => (window as any).testState.authResolve());
@@ -104,6 +106,9 @@ test('SSH history is visible before authentication and is isolated when restored
   await expect(page.locator('.term-pane:visible .xterm-rows')).toContainText('ssh-two-history');
   await expect(page.locator('.term-pane:visible .xterm-rows')).not.toContainText('ssh-one-history');
   expect(await page.evaluate(() => (window as any).testState.calls.filter(c => c.command === 'spawn_ssh_on_existing').length)).toBe(1);
+  await page.locator('.tab').nth(1).click();
+  await expect(page.locator('.term-pane:visible .xterm-rows')).toContainText('ssh-one-history');
+  await expect(page.locator('.term-pane:visible .xterm-rows')).not.toContainText('ssh-two-history');
 });
 
 test('legacy workspaces without history still reopen', async ({ page }) => {

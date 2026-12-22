@@ -1,5 +1,7 @@
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
+window.emitDisconnect = sid => emit("pty-closed-"+sid);
+window.emitEncoded = (sid,text) => emit('pty-output-'+sid,btoa(text));
 window.emitPty = async (sid, text) => emit(`pty-output-${sid}`, Array.from(new TextEncoder().encode(text)));
 window.emitCloseRequest = async () => emit('tauri://close-requested');
 window.emitWindowResize = async (width = 1280, height = 720) => emit('tauri://resize', { width, height });
@@ -80,7 +82,8 @@ mockIPC(async (command, args) => {
     case 'ai_chat':
       state.aiRequests.set(args.requestId, args.channel);
       void (async () => {
-        await delay(window.aiStartDelay ?? 0);
+        if (window.aiDeferStart) await new Promise(resolve => { state.releaseStart = resolve; });
+        else await delay(window.aiStartDelay ?? 0);
         args.channel.onmessage({ started: true, done: false });
         if (window.aiHold) return;
         await delay(10);

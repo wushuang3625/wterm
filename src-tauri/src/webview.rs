@@ -1,9 +1,12 @@
+#[path = "workbench.rs"]
+pub(crate) mod workbench;
 use crate::state::AppState;
 use crate::{
     ai, credentials, known_hosts, profiles, pty, settings, sftp, ssh, sshconfig, transfers,
     windowing,
 };
 use tauri::{Manager, State};
+use workbench::*;
 
 use crate::profiles::SshProfile;
 use crate::session::SessionKind;
@@ -165,15 +168,26 @@ async fn insert_terminal_input(
     id: String,
     text: String,
     bracketed: bool,
+    execute: Option<bool>,
 ) -> Result<(), String> {
-    insert_input(&state, &id, &text, bracketed).await
+    submit_input(&state, &id, &text, bracketed, execute.unwrap_or(false)).await
 }
 
+#[cfg(test)]
 pub(crate) async fn insert_input(
     state: &AppState,
     id: &str,
     text: &str,
     bracketed: bool,
+) -> Result<(), String> {
+    submit_input(state, id, text, bracketed, false).await
+}
+pub(crate) async fn submit_input(
+    state: &AppState,
+    id: &str,
+    text: &str,
+    bracketed: bool,
+    execute: bool,
 ) -> Result<(), String> {
     if text.trim().is_empty()
         || text.chars().count() > 4096
@@ -183,11 +197,14 @@ pub(crate) async fn insert_input(
     {
         return Err("只支持不含控制字符的单行命令".into());
     }
-    let data = if bracketed {
+    let mut data = if bracketed {
         format!("\x1b[200~{text}\x1b[201~")
     } else {
         text.to_owned()
     };
+    if execute {
+        data.push('\r');
+    }
     let confirmation = {
         let sessions = state.sessions.lock().unwrap();
         let session = sessions
@@ -373,6 +390,7 @@ fn kill_session(state: &AppState, id: &str) {
 
 #[tauri::command]
 async fn close_session(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    app.state::<Tunnels>().close(&id);
     kill_session(&app.state::<AppState>(), &id);
     // 异步清理该会话可能存在的 SFTP 子系统
     tauri::async_runtime::spawn(async move {
@@ -440,7 +458,7 @@ fn scan_ssh_config() -> Result<Vec<sshconfig::ImportedHost>, String> {
 
 /// 从会话里取出 SSH 句柄；失败时给出统一报错文案
 fn take_ssh_handle(
-    state: &State<'_, AppState>,
+    state: &AppState,
     sid: &str,
 ) -> Result<std::sync::Arc<russh::client::Handle<ssh::SshHandler>>, String> {
     let handle = {
@@ -597,13 +615,61 @@ async fn sftp_edit(
 }
 
 #[tauri::command]
-fn read_local_binary_file(path: String) -> Result<Vec<u8>, String> {
-    std::fs::read(&path).map_err(|e| e.to_string())
+async fn binary_file_size(path: String) -> Result<u64, String> {
+    let meta = tokio::fs::metadata(path).await.map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("仅支持普通文件".into());
+    }
+    Ok(meta.len())
 }
 
 #[tauri::command]
-fn write_local_binary_file(path: String, data: Vec<u8>) -> Result<(), String> {
-    std::fs::write(&path, &data).map_err(|e| e.to_string())
+async fn read_local_binary_file(path: String, offset: u64) -> Result<Vec<u8>, String> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .map_err(|e| e.to_string())?;
+    file.seek(std::io::SeekFrom::Start(offset))
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut data = Vec::new();
+    file.take(131072)
+        .read_to_end(&mut data)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(data)
+}
+
+#[tauri::command]
+async fn write_local_binary_file(
+    path: String,
+    token: String,
+    offset: u64,
+    data: Vec<u8>,
+    finish: bool,
+) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+    let id = uuid::Uuid::parse_str(&token).map_err(|e| e.to_string())?;
+    let stage = format!("{path}.{id}.part");
+    let mut file = tokio::fs::OpenOptions::new()
+        .append(true)
+        .create_new(offset == 0)
+        .open(&stage)
+        .await
+        .map_err(|e| e.to_string())?;
+    if file.metadata().await.map_err(|e| e.to_string())?.len() != offset {
+        return Err("接收偏移不匹配".into());
+    }
+    file.write_all(&data).await.map_err(|e| e.to_string())?;
+    file.flush().await.map_err(|e| e.to_string())?;
+    if finish {
+        file.sync_all().await.map_err(|e| e.to_string())?;
+        drop(file);
+        tokio::fs::rename(stage, path)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -651,9 +717,11 @@ fn check_ssh_key_status(key_path: String) -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::new())
+        .manage(Tunnels::default())
         .manage(ai::AiRequests::default())
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
@@ -683,6 +751,11 @@ pub fn run() {
             windowing::open_downloaded_file,
             windowing::open_local_terminal_path,
             windowing::set_window_effect,
+            workbench::signed_update,
+            workbench::copy_directory,
+            workbench::forward_port,
+            workbench::server_stats,
+            workbench::latest_release,
             spawn_local,
             log_frontend,
             spawn_ssh,
@@ -700,6 +773,7 @@ pub fn run() {
             list_ssh_profiles,
             save_ssh_profile,
             delete_ssh_profile,
+            settings::use_shared_settings,
             settings::load_app_settings,
             settings::save_app_settings,
             settings::get_app_settings_path,
@@ -709,6 +783,7 @@ pub fn run() {
             open_local_directory,
             check_ssh_key_status,
             create_detached_window,
+            binary_file_size,
             read_local_binary_file,
             write_local_binary_file,
             sftp_home,

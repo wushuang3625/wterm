@@ -26,6 +26,7 @@ pub enum SessionKind {
     /// SSH 远程通道：由独立 tokio 任务持有 shell channel，命令经 mpsc 下发。
     /// `handle` 保留下来是为了在同一连接上按需开启新通道（SFTP 子系统）。
     Ssh {
+        forwarded: crate::ssh::Forwarded,
         cmd_tx: tokio::sync::mpsc::UnboundedSender<SshCommand>,
         handle: std::sync::Arc<russh::client::Handle<crate::ssh::SshHandler>>,
         routes: Vec<std::sync::Arc<russh::client::Handle<crate::ssh::SshHandler>>>,

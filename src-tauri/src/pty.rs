@@ -264,7 +264,7 @@ pub fn spawn(
                         ));
                         first_output = false;
                     }
-                    let _ = app.emit(&event_name, buf[..n].to_vec());
+                    let _ = app.terminal_output(&event_name, &buf[..n]);
                 }
                 Err(_) => break,
             }

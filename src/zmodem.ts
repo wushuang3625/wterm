@@ -80,14 +80,19 @@ export function createZmodemHandler(term: Terminal, sendData: (data: number[]) =
     const path = await choose(transfer, () => open({ multiple: false, title: "选择上传文件 (rz)" }));
     check(transfer);
     if (!path) { stop(transfer, "上传已取消"); return; }
-    const bytes = new Uint8Array(await wait(transfer, invoke<number[]>("read_local_binary_file", { path })));
+    const size = await wait(transfer, invoke<number>("binary_file_size", { path }));
     check(transfer);
-    const file = await wait<any>(transfer, session.send_offer({ name: path.split(/[/\\]/).pop(), size: bytes.length, mode: 0o644, mtime: new Date() }));
+    const file = await wait<any>(transfer, session.send_offer({ name: path.split(/[/\\]/).pop(), size, mode: 0o644, mtime: new Date() }));
     if (file) {
-      for (let offset = 0; offset < bytes.length; offset += 8192) {
-        check(transfer);
-        file.send(bytes.subarray(offset, offset + 8192));
-        await new Promise(resolve => setTimeout(resolve, 0));
+      for (let offset = 0; offset < size;) {
+        const bytes = new Uint8Array(await wait(transfer, invoke<number[]>("read_local_binary_file", { path, offset })));
+        if (!bytes.length || offset + bytes.length > size) throw Error("文件大小已变化");
+        for (let n = 0; n < bytes.length; n += 8192) {
+          check(transfer);
+          file.send(bytes.subarray(n, n + 8192));
+          await new Promise(resolve => setTimeout(resolve, 0));
+        }
+        offset += bytes.length;
       }
       await wait(transfer, file.end());
     }
@@ -104,11 +109,27 @@ export function createZmodemHandler(term: Terminal, sendData: (data: number[]) =
         const path = await choose(transfer, () => save({ defaultPath: name, title: "保存远程文件 (sz)" }));
         check(transfer);
         if (!path) { await wait(transfer, file.skip()); return; }
-        const chunks = await wait<any[]>(transfer, file.accept());
-        const data: number[] = [];
-        for (const chunk of chunks) for (const byte of new Uint8Array(chunk)) data.push(byte);
+        const token = crypto.randomUUID();
+        let writes = Promise.resolve(), offset = 0, data: number[] = [], pending = 0;
+        const flush = (finish: boolean) => {
+          const args = { path, token, offset, data, finish };
+          offset += data.length; pending += data.length; data = [];
+          if (pending > 8388608) throw Error("磁盘写入过慢，已停止接收");
+          writes = writes.then(async () => {
+            await invoke("write_local_binary_file", args);
+            pending -= args.data.length;
+          });
+          void writes.catch(() => {});
+        };
+        await wait(transfer, file.accept({ on_input: (chunk: number[]) => {
+          for (const byte of chunk) data.push(byte);
+          if (data.length >= 131072) flush(false);
+        }}));
         if (!disposed) {
-          await invoke("write_local_binary_file", { path, data });
+          const size = file.get_details().size;
+          if (size != null && offset + data.length !== size) throw Error("接收长度不匹配");
+          flush(true);
+          await writes;
           message(`已保存 ${name}`);
         }
       })().catch(error => { if (error !== STOPPED) stop(transfer, `接收失败: ${error}`); });

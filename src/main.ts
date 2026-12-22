@@ -1,4 +1,5 @@
-import { configStorage } from './config-storage';
+import { workbenchCommands, checkRelease } from './workbench';
+import { configStorage, flushSettings } from './config-storage';
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import "./features.css";
@@ -197,6 +198,35 @@ interface SessionTransferPayload {
 }
 let workspaceStorageKey = `wterm_workspace_v1:${getCurrentWindow().label}`;
 let restoringWorkspace = false;
+const pendingConnections: Array<{profile:SshProfile; jobs:Array<()=>Promise<void>>}> = [];
+async function drainConnections() {
+  while (pendingConnections.length) {
+    const group = pendingConnections.shift()!;
+    for (const job of group.jobs) { try { await job(); } catch(e) { report(String(e)); } }
+  }
+}
+const workspacePrefix = 'wterm_workspace_named:';
+function namedWorkspaces(): PaletteItem[] {
+  const items: PaletteItem[] = [{
+    label: '保存工作区', detail: '标签、分屏、连接与目录', keywords: 'workspace',
+    run: () => {
+      const name = prompt('工作区名称')?.trim();
+      if (!name || restoringWorkspace) return;
+      const key = workspacePrefix + name;
+      if (localStorage.getItem(key) && !confirm('替换工作区 ' + name + '？')) return;
+      saveWorkspace();
+      const data = localStorage.getItem(workspaceStorageKey);
+      if (data) localStorage.setItem(key, JSON.stringify(JSON.parse(data), (key,value)=>key==='history'?undefined:value));
+    }
+  }];
+  for (const key of Object.keys(localStorage).filter(k=>k.startsWith(workspacePrefix))) {
+    const name=key.slice(workspacePrefix.length);
+    items.push({label:'打开工作区 · '+name, detail:'追加到当前窗口',keywords:'workspace',run:async()=>{
+      if (!restoringWorkspace && confirm('恢复工作区并连接保存的主机？登录脚本将按配置运行。')) await restoreWorkspace(key);
+    }},{label:'删除工作区 · '+name,detail:'保留当前会话',keywords:'workspace',run:()=>{if(confirm('删除工作区 '+name+'？'))localStorage.removeItem(key);}});
+  }
+  return items;
+}
 let workspaceSaveTimer: number | undefined;
 let historySaveTimer: number | undefined;
 const historyCache = new WeakMap<TermSession, { limit: number; cols: number; rows: number; history?: SessionHistory }>();
@@ -297,8 +327,9 @@ async function restoreSavedLayout(node: SavedLayout): Promise<{ root: Layout; id
   };
 }
 
-async function restoreWorkspace(): Promise<boolean> {
-  const raw = configStorage.getItem(workspaceStorageKey);
+async function restoreWorkspace(key = workspaceStorageKey): Promise<boolean> {
+  const existing = key === workspaceStorageKey ? [] : [...workspaceTabs];
+  const raw = configStorage.getItem(key);
   if (!raw) return false;
   let saved: SavedWorkspace;
   try { saved = JSON.parse(raw) as SavedWorkspace; }
@@ -317,13 +348,14 @@ async function restoreWorkspace(): Promise<boolean> {
       restored.push({ id: built.ids[0], root: built.root, focused });
     }
     if (!restored.length) return false;
-    workspaceTabs.splice(0, workspaceTabs.length, ...restored);
+    workspaceTabs.splice(0, workspaceTabs.length, ...existing, ...restored);
     rebuildLayout();
     const selected = restored[Math.min(Math.max(0, saved.activeTab), restored.length - 1)] ?? restored[0];
     activateSession(selected.focused);
     return true;
   } finally {
     restoringWorkspace = false;
+    for(let i=0;i<3;i++) void drainConnections();
     scheduleWorkspaceSave();
   }
 }
@@ -786,7 +818,7 @@ async function autoReconnectSsh(session: TermSession, profile: SshProfile, passw
 }
 
 export async function newSshSession(profile: SshProfile, password?: string, passphrase?: string, history?: SessionHistory): Promise<void> {
-  if (await tryReuseSshProfile(profile, history)) return;
+  if (!restoringWorkspace && await tryReuseSshProfile(profile, history)) return;
   const id = `${windowSessionPrefix}-s${++counter}`;
   const pane = document.createElement("div");
   // 同 newLocalSession：先可见，保证尺寸测量有效
@@ -809,26 +841,37 @@ export async function newSshSession(profile: SshProfile, password?: string, pass
   });
   if (!sessions.has(id)) { session.unlisteners.forEach(unlisten => unlisten()); return; }
 
-  try {
-    await spawnSsh(id, paneDimensions(pane, term), {
-      host: profile.host,
-      port: profile.port,
-      username: profile.username,
-      password: profile.auth === "password" ? password ?? null : null,
-      privateKey: profile.identity_file ?? null,
-      passphrase: passphrase ?? null,
-      keepaliveSecs: profile.keepalive_secs ?? 30,
-        auth: profile.auth, proxyJump: profile.proxy_jump ?? null,
-    });
-    if (!sessions.has(id)) { await closeSession(id); return; }
-    session.status = "connected";
-    rememberConnection(profile);
-    if (profile.login_script?.trim()) await invoke("write_session", { id, data: profile.login_script.trimEnd() + "\r" });
-  } catch (e) {
-    term.write(`\x1b[31m连接失败: ${e}\x1b[0m\r\n`);
-    session.status = "closed";
+  const connect = async () => {
+    if (!sessions.has(id)) return;
+    try {
+      const live = [...sessions.values()].find(other => other.status === "connected" && other.profile && sameSshAccount(other.profile,profile));
+      if (live) await spawnSshOnExisting(live.id,id,paneDimensions(pane,term));
+      else await spawnSsh(id, paneDimensions(pane, term), {
+        host: profile.host,
+        port: profile.port,
+        username: profile.username,
+        password: profile.auth === "password" ? password ?? null : null,
+        privateKey: profile.identity_file ?? null,
+        passphrase: passphrase ?? null,
+        keepaliveSecs: profile.keepalive_secs ?? 30,
+          auth: profile.auth, proxyJump: profile.proxy_jump ?? null,
+      });
+      if (!sessions.has(id)) { await closeSession(id); return; }
+      session.status = "connected";
+      rememberConnection(profile);
+      if (profile.login_script?.trim()) await invoke("write_session", { id, data: profile.login_script.trimEnd() + "\r" });
+    } catch (e) {
+      term.write(`\x1b[31m连接失败: ${e}\x1b[0m\r\n`);
+      session.status = "closed";
+    }
+    renderTabs();
+  };
+  if (restoringWorkspace) {
+    const group = pendingConnections.find(g=>sameSshAccount(g.profile,profile));
+    if(group) group.jobs.push(connect);
+    else pendingConnections.push({profile,jobs:[connect]});
   }
-  renderTabs();
+  else await connect();
 }
 
 /** 复用现有 SSH 会话的通道建立新会话 */
@@ -1035,6 +1078,18 @@ async function runFavorite(favorite: Favorite): Promise<void> {
     return;
   }
 
+  const params = new Map<string, string>();
+  for (const match of favorite.value.matchAll(/{{([\w.-]+)}}/g)) {
+    if (params.has(match[1])) continue;
+    const value = prompt("脚本参数 · " + match[1]);
+    if (value === null) return;
+    params.set(match[1], value);
+  }
+  if (params.size) {
+    const value = favorite.value.replace(/{{([\w.-]+)}}/g, (_, key) => params.get(key)!);
+    if (!confirm("确认执行以下脚本？\n" + value)) return;
+    favorite = { ...favorite, value };
+  }
   let session: TermSession | undefined;
   const environment = favorite.scriptEnvironment ?? "current";
   let newlySpawned = false;
@@ -1212,6 +1267,7 @@ async function showCommandPalette(): Promise<void> {
     { label: "新建窗口", detail: "Ctrl+Shift+N", keywords: "new window detach", run: () => createDetachedWindow() },
     { label: "偏好设置", detail: "Ctrl+,", keywords: "settings preferences", run: () => showSettingsDialog() },
   ];
+  commands.push(...namedWorkspaces(), ...workbenchCommands(() => sessions.get(activeId || ""), profiles, connectProfile));
   for (const profile of profiles) commands.push({
     label: "连接 · " + profile.name,
     detail: profile.username + "@" + profile.host + ":" + profile.port + (profile.group ? " · " + profile.group : ""),
@@ -1234,7 +1290,7 @@ async function showCommandPalette(): Promise<void> {
   const render = () => {
     const query = input.value.trim();
     visible = commands.map(item => ({ item, score: fuzzyScore(item.label + " " + item.detail + " " + item.keywords, query) }))
-      .filter(entry => entry.score >= 0).sort((a, b) => b.score - a.score).slice(0, 14).map(entry => entry.item);
+      .filter(entry => entry.score >= 0).sort((a, b) => b.score - a.score).slice(0, 80).map(entry => entry.item);
     selected = Math.min(selected, Math.max(0, visible.length - 1));
     results.replaceChildren();
     if (!visible.length) { const empty = document.createElement("div"); empty.className = "command-palette-empty"; empty.textContent = "没有匹配项"; results.append(empty); return; }
@@ -1761,15 +1817,16 @@ void getCurrentWindow().onCloseRequested(async event => {
       session.term.write('', () => { window.clearTimeout(timeout); resolve(); });
     })));
     saveWorkspace();
-    await ai.flushHistory();
+    await Promise.all([ai.flushHistory(),flushSettings()]);
   } catch (error) {
     report(`关闭前保存失败: ${String(error)}`);
-    if (confirm(`AI 历史保存失败：${String(error)}。仍然关闭会丢失未保存的内容，是否关闭？`)) await getCurrentWindow().destroy();
+    if (confirm(`设置或 AI 历史保存失败：${String(error)}。仍然关闭会丢失未保存的内容，是否关闭？`)) await getCurrentWindow().destroy();
     return;
   }
   await getCurrentWindow().destroy();
 }).catch(error => report(`注册历史保存失败: ${String(error)}`));
 
+if (localStorage.getItem("autoRelease")==="1" && getCurrentWindow().label==="main") void checkRelease(true).catch(console.warn);
 // ---------- 启动 ----------
 
 (async () => {
@@ -1794,6 +1851,11 @@ void getCurrentWindow().onCloseRequested(async event => {
       getSelection: () => (activeId ? sessions.get(activeId)?.term.getSelection() ?? "" : ""),
       activateSession: sid => { if (!sessions.has(sid)) return false; activateSession(sid); return true; },
       focusTerminal: () => { if (activeId) sessions.get(activeId)?.term.focus(); },
+      executeCommand: async (sid,text) => {
+        const session = sessions.get(sid);
+        if (activeId!==sid || !session?.executeInput || !ai.canInsertCommand(text)) throw Error('执行目标或命令无效');
+        await session.executeInput(text);
+      },
       insertIntoTerminal: async text => {
         const session = activeId ? sessions.get(activeId) : undefined;
         if (!session || !session.pasteInput || session.status !== 'connected' || session.zmodem?.isActive()) throw new Error('请先选择一个可输入的终端会话');

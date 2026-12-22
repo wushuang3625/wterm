@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "wterm-shell"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "windows",
  "windows-core",

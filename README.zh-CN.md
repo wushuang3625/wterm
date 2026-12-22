@@ -4,6 +4,7 @@
   <p><strong>本地终端、SSH 与 SFTP，一站式桌面工作台。</strong></p>
   <p>
     <a href="https://github.com/wushuang3625/wterm/releases"><img src="https://img.shields.io/github/v/release/wushuang3625/wterm?style=flat-square" alt="GitHub release" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="许可证：Apache-2.0" /></a>
     <img src="https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square" alt="Tauri 2" />
     <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&amp;logo=typescript&amp;logoColor=white" alt="TypeScript" />
     <img src="https://img.shields.io/badge/Rust-000000?style=flat-square&amp;logo=rust&amp;logoColor=white" alt="Rust" />
@@ -39,7 +40,7 @@ wterm 将本地 Shell、SSH 连接管理、SFTP 文件传输和可选的 AI 助�
 | AI 助手（源码） | 自带 API Key（BYOK），解释与生成命令、总结输出、可选失败诊断；支持停靠面板、本机会话历史及按需展开思考过程。 |
 | Windows 集成 | Windows 11 资源管理器「在 wterm 中打开」，从所选目录启动新窗口；需要满足包身份注册条件。 |
 
-> **版本说明**：当前源码版本 `0.1.8` 包含 AI 助手、本机会话历史、终端插入修复、折叠思考过程及标题栏最大化/还原图标状态同步。改动与本机验证见 [0.1.8 版本说明](docs/releases-0.1.8.md)；已发布的安装包以 [GitHub Releases](https://github.com/wushuang3625/wterm/releases) 为准，源码完成度与后续规划见 [功能清单](docs/feature-list.md)。
+> **源码版本 0.1.9** 新增 SSH 转发、命名工作区、SFTP 递归传输和可选的 AI 自动执行。详见[工作台更新](docs/workbench-update.md)，已发布安装包以 [GitHub Releases](https://github.com/wushuang3625/wterm/releases) 为准。
 
 ## 下载安装
 
@@ -81,7 +82,7 @@ Windows 运行依赖 Microsoft Edge WebView2 Runtime。本机构建的安装程�
 - **对话历史**：在本机保存对话，支持全部会话或按连接查看、搜索。单击预览并继续编辑，双击或 Enter 激活；重命名、置顶、删除放在右键菜单。多个会话可同时生成回复，列表显示运行圆环。
 - **思考过程**：服务商返回思考文本或摘要时，回复上方默认折叠，展开后实时查看；内容随会话保存，不加入后续模型问答的上下文。
 - **失败诊断**：默认关闭。启用后，仅分析活动会话中明确上报非零退出码的命令，附带该命令最后最多 6000 字符输出。本地 PowerShell 已接入；远端 Shell 需配置退出码标记，cmd 当前不提供退出码。
-- **请求控制**：支持流式回复、运行状态、独立停止和失败重试，切换终端标签不会中断请求。当前没有工具执行器，AI 建议由用户审阅后执行。
+- **请求控制**：支持流式回复、运行状态、独立停止和失败重试，切换终端标签不会中断请求。在有 OSC 133 空闲提示符的终端上，点击「执行」可直接提交单行命令。授权后可自动执行限定的查询命令，切换终端、对话或收起面板即撤销授权。详见[工作台更新](docs/workbench-update.md)。
 
 请求由本机 Rust 后端直连配置的服务地址，API Key 按地址与协议分别保存在系统凭据库。请求可能包含输入、显式附带的终端片段及有限对话历史；自动诊断会额外发送失败命令、退出码与有限输出，并尝试隐藏常见凭据。脱敏无法覆盖全部敏感信息。AI 对话数据库以未加密形式保存在本机，可能包含终端片段。服务商可能按 API 使用量收费。实现记录与验证范围见 [AI 说明](docs/ai-review.md)。
 
@@ -197,10 +198,10 @@ wterm/
 ## 当前边界
 
 - SSH config 不展开 `Include`、`Match` 或 `Host` 通配符默认项，不执行 `ProxyCommand`；PuTTY 导入尚未实现。
-- ssh-agent 暂不支持证书身份、Pageant 或 agent forwarding；端口转发与 Mosh 尚未实现。
-- SFTP 不支持递归目录传输、压缩解压、拖出到系统文件管理器，或跨断线 / 重启的断点续传。暂停仅在当前连接内继续；重试从头开始，目标可能保留部分文件。
-- WebDAV / Gist 同步、主题配色导入、Workspace 组合与跨窗口会话迁移尚未实现。
-- AI 没有工具执行器；真实服务商联调与正式发布待验收。JumpServer、系统 agent、不同 SFTP 服务端及 Explorer 菜单仍需目标环境验证。
+- ssh-agent 暂不支持证书身份、Pageant 或 agent forwarding；Ctrl+K 支持本地、远程和动态 SOCKS5 转发。Mosh 尚未实现。
+- SFTP 可递归复制到新目录，暂不支持压缩解压、拖出到系统文件管理器，或跨断线 / 重启的断点续传。暂停仅在当前连接内继续；重试从头开始，目标可能保留部分文件。
+- WebDAV / Gist 同步、主题配色导入与跨窗口会话迁移尚未实现。
+- AI 自动执行默认关闭。真实服务商联调与正式发布待验收。JumpServer、系统 agent、不同 SFTP 服务端及 Explorer 菜单仍需目标环境验证。
 
 ## 参与贡献
 
@@ -210,4 +211,8 @@ wterm/
 
 ## 许可证
 
-仓库目前未包含独立的 `LICENSE` 文件。功能规划中的 MIT / Apache-2.0 是候选方案，尚不代表已采用的项目许可；具体授权条款需由维护者明确。
+Copyright 2026 wterm contributors.
+
+wterm 采用 [Apache License 2.0](LICENSE) 许可，项目声明见 [NOTICE](NOTICE)。
+
+第三方组件保留各自的许可证和版权声明，项目许可证不替代这些组件原有的许可。

@@ -489,3 +489,44 @@ test('settings keep typography fields and actions usable at desktop and small wi
   await page.locator('#cfg-cancel').click();
  }
 });
+
+test('automatic reconnect resumes terminal output on the same pane', async ({page})=>{
+  await expect(page.locator('.tab .connected')).toHaveCount(1);
+  await page.evaluate(async()=>{
+    (window as any).testState.sshAutoConnect=true;
+    const main=await import('/src/main.ts');
+    await main.newSshSession({name:'fixture',host:'localhost',username:'test',auth:'agent',port:22,auto_reconnect:true,reconnect_delay_secs:1});
+  });
+  const sid=await page.locator('.pane-cell').last().getAttribute('data-sid');
+  await page.evaluate(id=>(window as any).emitDisconnect(id),sid);
+  await expect.poll(()=>page.evaluate(()=>(window as any).testState.calls.filter(c=>c.command==='spawn_ssh').length)).toBe(2);
+  await page.evaluate(id=>(window as any).emitPty(id,'AFTER-RECONNECT'),sid);
+  await page.evaluate(id=>(window as any).emitEncoded(id, 'x'.repeat(300)+'STREAM-END'),sid);
+  await expect(page.locator('.term-pane.active .xterm-rows')).toContainText('STREAM-END');
+  await expect(page.locator('.term-pane.active .xterm-rows')).toContainText('AFTER-RECONNECT');
+});
+
+test('named workspace appends a new pane without closing the original', async ({page})=>{
+  await expect(page.locator('.tab .connected')).toHaveCount(1);
+  const run = async (name:string) => {
+    await page.keyboard.press('Control+K');
+    await page.getByLabel('命令面板搜索').fill(name);
+    await page.locator('.command-palette-item').filter({hasText:name}).first().click();
+  };
+  page.once('dialog',d=>d.accept('QA-layout'));
+  await run('保存工作区');
+  await expect.poll(()=>page.evaluate(()=>localStorage.getItem('wterm_workspace_named:QA-layout'))).toContain('"tabs"');
+  page.once('dialog',d=>d.accept());
+  await run('打开工作区');
+  await expect(page.locator('.tab .connected')).toHaveCount(2);
+});
+
+test('connection tree nests saved hosts and toggles closed',async({page})=>{
+  await page.evaluate(()=>{(window as any).testState.profiles=[{name:'QA-host',group:'Dev/QA',host:'fixture',port:22,username:'tester'}];});
+  await page.keyboard.press('Control+K');
+  await page.getByLabel('命令面板搜索').fill('连接树侧栏');
+  await page.locator('.command-palette-item').filter({hasText:'连接树侧栏'}).click();
+  await expect(page.locator('.connection-tree details details button')).toHaveText('QA-host');
+  await page.locator('.connection-tree > button').click();
+  await expect(page.locator('.connection-tree')).toHaveCount(0);
+});

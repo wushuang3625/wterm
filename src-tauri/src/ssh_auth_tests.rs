@@ -97,7 +97,11 @@ async fn ai_insertion_reaches_original_and_reused_ssh_channels_without_submittin
     let (events, mut output) = tokio::sync::mpsc::unbounded_channel();
     let app = crate::events::EventSink::new(move |name, payload| {
         if name.starts_with("pty-output-") || name.starts_with("pty-closed-") {
-            let bytes = serde_json::from_value::<Vec<u8>>(payload).unwrap_or_default();
+            use base64::{engine::general_purpose::STANDARD,Engine};
+            let bytes = match payload {
+                serde_json::Value::String(data) => STANDARD.decode(data).unwrap(),
+                value => serde_json::from_value::<Vec<u8>>(value).unwrap_or_default(),
+            };
             let _ = events.send((name.to_owned(), bytes));
         }
         Ok(())
@@ -175,6 +179,9 @@ async fn ai_insertion_reaches_original_and_reused_ssh_channels_without_submittin
         assert_eq!(received, expected.as_bytes());
         assert!(!received.contains(&b'\r') && !received.contains(&b'\n'));
     }
+    crate::webview::submit_input(&state,"ai-original","pwd",false,true).await.unwrap();
+    assert_eq!(receive(&mut output,"pty-output-ai-original",b"pwd\r").await,b"pwd\r");
+    tokio::time::timeout(Duration::from_secs(12),check_tunnels(&state,server.1)).await.unwrap();
     state
         .sessions
         .lock()
@@ -247,7 +254,7 @@ async fn sftp_roundtrip_through_proxy_preserves_binary_and_refuses_unconfirmed_o
     assert!(target.authenticate_password("fixture", "test-password").await.unwrap().success());
     let channel = target.channel_open_session().await.unwrap();
     channel.request_subsystem(true, "sftp").await.unwrap();
-    let sftp = russh_sftp::client::SftpSession::new(channel.into_stream()).await.unwrap();
+    let sftp = Arc::new(russh_sftp::client::SftpSession::new(channel.into_stream()).await.unwrap());
     let name = format!("wterm-sftp-fixture-{}-{}", std::process::id(), server.1);
     let upload = std::env::temp_dir().join(format!("{name}-upload"));
     let download = std::env::temp_dir().join(format!("{name}-download"));
@@ -257,7 +264,14 @@ async fn sftp_roundtrip_through_proxy_preserves_binary_and_refuses_unconfirmed_o
     let result = tokio::time::timeout(Duration::from_secs(15), async {
         crate::sftp::transfer(&sftp, "upload", upload.to_str().unwrap(), "/binary.bin", false, rx.clone(), |_, _, _| {}).await?;
         assert!(crate::sftp::transfer(&sftp, "upload", upload.to_str().unwrap(), "/binary.bin", false, rx.clone(), |_, _, _| {}).await.is_err());
+        crate::sftp::transfer(&sftp, "upload", upload.to_str().unwrap(), "/binary.bin", true, rx.clone(), |_, _, _| {}).await?;
         crate::sftp::transfer(&sftp, "download", download.to_str().unwrap(), "/binary.bin", false, rx.clone(), |_, _, _| {}).await?;
+        assert_eq!(tokio::fs::read(&download).await?, bytes);
+        let (_cancel, cancelled) = tokio::sync::watch::channel(crate::transfers::Control::Cancelled);
+        tokio::fs::write(&upload, b"replacement").await?;
+        assert!(crate::sftp::transfer(&sftp, "upload", upload.to_str().unwrap(), "/binary.bin", true, cancelled, |_,_,_|{}).await.is_err());
+        tokio::fs::write(&download, b"local original").await?;
+        crate::sftp::transfer(&sftp, "download", download.to_str().unwrap(), "/binary.bin", true, rx.clone(), |_,_,_|{}).await?;
         assert_eq!(tokio::fs::read(&download).await?, bytes);
         sftp.set_metadata("/binary.bin", russh_sftp::protocol::FileAttributes { permissions: Some(0o100640), ..Default::default() }).await?;
         assert_eq!(sftp.metadata("/binary.bin").await?.permissions.unwrap() & 0o777, 0o640);
@@ -267,4 +281,29 @@ async fn sftp_roundtrip_through_proxy_preserves_binary_and_refuses_unconfirmed_o
     let _ = tokio::fs::remove_file(upload).await;
     let _ = tokio::fs::remove_file(download).await;
     result.unwrap().unwrap();
+}
+
+
+async fn check_tunnels(state:&crate::state::AppState,port:u16){
+    use crate::webview::workbench::{forward,Tunnels};
+    use tokio::io::{AsyncReadExt,AsyncWriteExt};
+    let tunnels=Tunnels::default();
+    for mode in ["local","dynamic","remote"]{
+        let local=std::net::TcpListener::bind(("127.0.0.1",0)).unwrap().local_addr().unwrap().port();
+        let start=|host:&str|forward(state,&tunnels,"ai-reused".into(),mode.into(),local,host.to_owned(),port);
+        start("127.0.0.1").await.unwrap();
+        let mut stream=tokio::net::TcpStream::connect(("127.0.0.1",local)).await.unwrap();
+        if mode=="dynamic" {
+            stream.write_all(&[5,1,0]).await.unwrap();
+            assert_eq!(stream.read_u16().await.unwrap(),0x0500);
+            stream.write_all(&[5,1,0,1,127,0,0,1]).await.unwrap();
+            stream.write_u16(port).await.unwrap();
+            let mut response=[0;10];stream.read_exact(&mut response).await.unwrap();
+            assert_eq!(response[..2],[5,0]);
+        }
+        let mut banner=[0;4];stream.read_exact(&mut banner).await.unwrap();
+        assert_eq!(&banner,b"SSH-","{mode}");
+        drop(stream);
+        start("").await.unwrap();
+    }
 }

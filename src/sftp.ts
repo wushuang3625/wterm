@@ -241,6 +241,11 @@ function render(entries: SftpEntry[]): void {
         void download(e.name, joinPath(cwd, e.name));
       };
       ops.appendChild(dlBtn);
+    } else if (!e.is_symlink) {
+      const button = document.createElement("button");
+      button.className="op"; button.title="递归下载目录"; button.textContent="⬇";
+      button.onclick=ev=>{ev.stopPropagation();void directoryTransfer(e.name);};
+      ops.append(button);
     }
 
     const rnBtn = document.createElement("button");
@@ -531,6 +536,7 @@ export function initPanel(container: HTMLElement, getActiveSshSession: () => Act
         <button class="st" id="sp-up" title="上级目录">↑</button>
         <button class="st" id="sp-refresh" title="刷新">⟳</button>
         <button class="st" id="sp-mkdir" title="新建目录">⊞</button>
+        <button class="st" id="sp-folder" title="递归上传目录">📁↑</button>
         <button class="st" id="sp-upload" title="上传文件 (也可拖拽到窗口任意位置)">⬆</button>
         <button class="st" id="sp-close" title="关闭">✕</button>
       </div>
@@ -610,6 +616,7 @@ export function initPanel(container: HTMLElement, getActiveSshSession: () => Act
 
   panelEl.querySelector("#sp-up")!.addEventListener("click", () => void navigate(parentPath(cwd)));
   panelEl.querySelector("#sp-refresh")!.addEventListener("click", () => void navigate(cwd));
+  panelEl.querySelector("#sp-folder")!.addEventListener("click",()=>void directoryTransfer());
   panelEl.querySelector("#sp-upload")!.addEventListener("click", () => void upload());
   panelEl.querySelector("#sp-close")!.addEventListener("click", close);
   panelEl.querySelector("#sp-mkdir")!.addEventListener("click", async () => {
@@ -655,4 +662,21 @@ async function navigate(path: string): Promise<void> {
     if (ticket === navigation && sessionId === sid) showError(`加载失败: ${String(e)}`);
     report(`sftp_list 失败: ${e}`);
   }
+}
+
+async function directoryTransfer(folder?:string) {
+  const sid=sessionId, base=cwd;
+  if(!sid)return;
+  try {
+    const path=await pickFiles({directory:true,multiple:false,title:folder?'选择下载到的目录':'选择上传目录'});
+    if(!path)return;
+    const name=folder||path.split(/[\\/]/).pop();
+    if(!name||/[\\/:]/.test(name)||name==='.'||name==='..')throw Error('目录名无效');
+    const remote=joinPath(base,name), local=folder?path+'/'+name:path;
+    if(!confirm((folder?'下载':'上传')+'目录 '+name+'？跳过符号链接，目标目录须不存在。'))return;
+    if(progressEl)progressEl.textContent='正在传输目录 '+name;
+    const count=await invoke<number>('copy_directory',{sid,local,remote,upload:!folder});
+    if(sid===sessionId)await navigate(cwd);
+    alert(name+' · 已传输 '+count+' 个文件');
+  }catch(e){alert('目录传输失败，可能保留已复制的内容。'+String(e));}
 }

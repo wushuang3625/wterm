@@ -158,7 +158,7 @@ fn parse_protocol(protocol: &str) -> Result<AiProtocol, String> {
 
 /// reqwest 使用 rustls-no-provider，需在进程内安装一次 CryptoProvider。
 /// 选用 ring（russh 已在依赖树中），避免 aws-lc-rs 的 cmake/nasm 构建要求。
-fn ensure_tls_provider() {
+pub(crate) fn ensure_tls_provider() {
     use std::sync::Once;
     static INIT: Once = Once::new();
     INIT.call_once(|| {

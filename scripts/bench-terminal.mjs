@@ -1,0 +1,16 @@
+import { createRequire } from 'node:module';
+import assert from 'node:assert/strict';
+const {Terminal} = createRequire(import.meta.url)('@xterm/xterm');
+const t = new Terminal({cols:120,rows:30,scrollback:10000});
+const lines = Number(process.argv[2] || 1000000);
+assert(Number.isSafeInteger(lines) && lines>0);
+const write = data => new Promise(resolve=>t.write(data,resolve));
+const line = '\x1b[32mINFO\x1b[0m request=1234 status=200 终端压测\r\n';
+const start=performance.now();
+for(let n=0;n<lines;n+=1000) await write(line.repeat(Math.min(1000,lines-n)));
+await write('END');
+const b=t.buffer.active;
+assert.equal(b.getLine(b.baseY+b.cursorY).translateToString(true),'END');
+const ms=performance.now()-start;
+console.log(JSON.stringify({lines,ms:Math.round(ms),linesPerSecond:Math.round(lines*1000/ms),rssMiB:Math.round(process.memoryUsage().rss/1048576)}));
+t.dispose();

@@ -49,8 +49,7 @@ pub struct SftpEntry {
 }
 
 pub struct SftpManager {
-    // 用 tokio Mutex：`ensure` 需要在等待建立连接期间持有锁，避免并发重复建通道
-    sessions: tokio::sync::Mutex<HashMap<String, Arc<SftpSession>>>,
+    sessions: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::OnceCell<Arc<SftpSession>>>>>,
 }
 
 impl SftpManager {
@@ -66,31 +65,36 @@ impl SftpManager {
         sid: &str,
         handle: Arc<russh::client::Handle<SshHandler>>,
     ) -> anyhow::Result<Arc<SftpSession>> {
-        let mut map = self.sessions.lock().await;
-        if let Some(s) = map.get(sid) {
-            return Ok(s.clone());
-        }
+        let cell = self
+            .sessions
+            .lock()
+            .await
+            .entry(sid.to_owned())
+            .or_default()
+            .clone();
+        cell.get_or_try_init(|| async {
+            let channel = handle
+                .channel_open_session()
+                .await
+                .context("打开 SFTP 通道失败")?;
+            channel
+                .request_subsystem(true, "sftp")
+                .await
+                .context("服务端不支持 sftp 子系统")?;
 
-        let channel = handle
-            .channel_open_session()
-            .await
-            .context("打开 SFTP 通道失败")?;
-        channel
-            .request_subsystem(true, "sftp")
-            .await
-            .context("服务端不支持 sftp 子系统")?;
-
-        let sftp = SftpSession::new(channel.into_stream())
-            .await
-            .context("初始化 SFTP 会话失败")?;
-        let sftp = Arc::new(sftp);
-        map.insert(sid.to_string(), sftp.clone());
-        Ok(sftp)
+            let sftp = SftpSession::new(channel.into_stream())
+                .await
+                .context("初始化 SFTP 会话失败")?;
+            anyhow::Ok(Arc::new(sftp))
+        })
+        .await
+        .cloned()
     }
 
     /// 会话结束或出错时清理缓存，下次调用会重新建立
     pub async fn forget(&self, sid: &str) {
-        if let Some(s) = self.sessions.lock().await.remove(sid) {
+        let cell = self.sessions.lock().await.remove(sid);
+        if let Some(s) = cell.as_ref().and_then(|c| c.get()) {
             let _ = s.close().await;
         }
     }
@@ -188,49 +192,22 @@ pub async fn download(
 pub async fn upload(
     app: &AppHandle,
     sid: &str,
-    sftp: &SftpSession,
+    sftp: &Arc<SftpSession>,
     local: &str,
     remote: &str,
 ) -> anyhow::Result<u64> {
-    let mut src = tokio::fs::File::open(local)
-        .await
-        .with_context(|| format!("无法打开本地文件 {}", local))?;
-    let total = src.metadata().await.map(|m| m.len()).unwrap_or(0);
-    let name = local
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(local)
-        .to_string();
-
-    let mut dst = sftp
-        .open_with_flags(
-            remote,
-            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE,
-        )
-        .await
-        .with_context(|| format!("无法创建远程文件 {}", remote))?;
-
-    let event = format!("sftp-progress-{}", sid);
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut done: u64 = 0;
-    loop {
-        let n = src.read(&mut buf).await.context("读取本地文件失败")?;
-        if n == 0 {
-            break;
-        }
-        dst.write_all(&buf[..n]).await.context("写入远程文件失败")?;
-        done += n as u64;
+    let (_tx, rx) = tokio::sync::watch::channel(crate::transfers::Control::Running);
+    transfer(sftp, "upload", local, remote, true, rx, |done, total, _| {
         let _ = app.emit(
-            &event,
+            &format!("sftp-progress-{sid}"),
             TransferProgress {
-                name: name.clone(),
+                name: remote.to_owned(),
                 done,
                 total,
             },
         );
-    }
-    dst.flush().await?;
-    Ok(done)
+    })
+    .await
 }
 /// 拒绝危险路径，避免误删根目录
 pub fn require_valid_path(p: &str) -> anyhow::Result<()> {
@@ -348,6 +325,7 @@ async fn watch_and_sync_back(
 
     // 监听 2 小时后自动退出监控，避免无休止后台等待
     let max_cycles = 2 * 60 * 60 * 2; // 每 500ms 一次，约 2 小时
+    let mut failures = 0;
     for _ in 0..max_cycles {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
@@ -358,8 +336,6 @@ async fn watch_and_sync_back(
         if let Ok(meta) = tokio::fs::metadata(&local).await {
             if let Ok(mtime) = meta.modified() {
                 if Some(mtime) != last_mtime {
-                    last_mtime = Some(mtime);
-
                     // 防抖：编辑器可能分步写入或截断写入，等待 300ms
                     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
@@ -374,8 +350,13 @@ async fn watch_and_sync_back(
                     );
 
                     let local_str = local.to_string_lossy().to_string();
-                    match upload(&app, &sid, &sftp, &local_str, &remote).await {
+                    let (_tx, rx) = tokio::sync::watch::channel(crate::transfers::Control::Running);
+                    match transfer(&sftp, "upload", &local_str, &remote, true, rx, |_, _, _| {})
+                        .await
+                    {
                         Ok(_) => {
+                            failures = 0;
+                            last_mtime = Some(mtime);
                             let _ = app.emit(
                                 &event_name,
                                 RemoteEditStatus {
@@ -387,15 +368,26 @@ async fn watch_and_sync_back(
                             );
                         }
                         Err(e) => {
+                            failures += 1;
                             let _ = app.emit(
                                 &event_name,
                                 RemoteEditStatus {
                                     file_name: file_name.clone(),
                                     remote_path: remote.clone(),
                                     status: "error".to_string(),
-                                    message: Some(format!("回传失败: {}", e)),
+                                    message: Some(if failures >= 3 {
+                                        format!("回传失败，已保留 {local_str}，再次保存可重试: {e}")
+                                    } else {
+                                        format!("回传失败，10 秒后重试: {e}")
+                                    }),
                                 },
                             );
+                            if failures >= 3 {
+                                last_mtime = Some(mtime);
+                                failures = 0;
+                            } else {
+                                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                            }
                         }
                     }
                 }
@@ -406,7 +398,7 @@ async fn watch_and_sync_back(
 
 /// Queue transfers share the exact implementation exercised by cross-implementation tests.
 pub async fn transfer(
-    sftp: &SftpSession,
+    sftp: &Arc<SftpSession>,
     direction: &str,
     local: &str,
     remote: &str,
@@ -423,20 +415,55 @@ pub async fn transfer(
             anyhow::bail!("只支持上传普通文件");
         }
         let total = metadata.len();
-        let flags = OpenFlags::WRITE
-            | OpenFlags::CREATE
-            | if overwrite {
-                OpenFlags::TRUNCATE
-            } else {
-                OpenFlags::EXCLUDE
-            };
-        let mut target = sftp.open_with_flags(remote, flags).await?;
+        let stage = format!("{}.{}.part", remote, uuid::Uuid::new_v4());
+        let destination = if overwrite { &stage } else { remote };
+        let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE;
+        let mut target = sftp.open_with_flags(destination, flags).await?;
         report(0, total, 0.0);
         let done = transfers::copy(&mut source, &mut target, control.clone(), |done, speed| {
             report(done, total, speed)
         })
         .await?;
         target.shutdown().await?;
+        anyhow::ensure!(done == total, "源文件大小发生变化");
+        if overwrite {
+            if let Ok(attrs) = sftp.symlink_metadata(remote).await {
+                anyhow::ensure!(attrs.is_regular(), "仅允许替换普通文件");
+                if let Some(mode) = attrs.permissions {
+                    sftp.set_metadata(
+                        &stage,
+                        russh_sftp::protocol::FileAttributes {
+                            permissions: Some(mode & 0o777),
+                            ..Default::default()
+                        },
+                    )
+                    .await?;
+                }
+            }
+            let session = sftp.clone();
+            let path = remote.to_owned();
+            // Do not interrupt the short backup/rename/rollback sequence on cancellation.
+            tokio::spawn(async move {
+                if session.rename(&stage, &path).await.is_ok() {
+                    return anyhow::Ok(());
+                }
+                let attrs = session.symlink_metadata(&path).await?;
+                anyhow::ensure!(attrs.is_regular(), "仅允许替换普通文件");
+                let backup = format!("{}.{}.bak", path, uuid::Uuid::new_v4());
+                session.rename(&path, &backup).await?;
+                if let Err(error) = session.rename(&stage, &path).await {
+                    session
+                        .rename(&backup, &path)
+                        .await
+                        .with_context(|| format!("还原失败，原文件位于 {backup}"))?;
+                    let _ = session.remove_file(&stage).await;
+                    anyhow::bail!("替换失败，已还原原文件: {error}");
+                }
+                let _ = session.remove_file(&backup).await;
+                Ok(())
+            })
+            .await??;
+        }
         Ok(done)
     } else {
         let metadata = sftp.metadata(remote).await?;
@@ -445,12 +472,12 @@ pub async fn transfer(
         }
         let total = metadata.size.unwrap_or(0);
         let mut source = sftp.open(remote).await?;
+        let stage = format!("{}.{}.part", local, uuid::Uuid::new_v4());
         let mut target = tokio::fs::OpenOptions::new()
             .write(true)
             .create(true)
-            .create_new(!overwrite)
-            .truncate(overwrite)
-            .open(&local)
+            .create_new(true)
+            .open(if overwrite { &stage } else { local })
             .await?;
         report(0, total, 0.0);
         let done = transfers::copy(&mut source, &mut target, control.clone(), |done, speed| {
@@ -458,6 +485,14 @@ pub async fn transfer(
         })
         .await?;
         source.shutdown().await?;
+        if let Some(size) = metadata.size {
+            anyhow::ensure!(done == size, "下载不完整");
+        }
+        target.sync_all().await?;
+        drop(target);
+        if overwrite {
+            tokio::fs::rename(&stage, local).await?;
+        }
         Ok(done)
     }
 }

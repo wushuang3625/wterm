@@ -51,3 +51,17 @@ test('completion wins against a delayed control acknowledgement', async () => {
   const pending = queue.control(task.id, 'pause'); finish(100); await tick(); acknowledge(); await pending;
   assert.equal(task.status, 'completed');
 });
+
+test('pause frees a slot but retains ownership of its destination', async () => {
+  const {queue,progress,running}=fixture();
+  const a=queue.add(input('a')), b=queue.add(input('b')), duplicate=queue.add(input('a')), c=queue.add(input('c'));
+  progress(a);progress(b);
+  await queue.control(a.id,'pause');
+  assert.equal(c.status,'starting');
+  assert.equal(duplicate.status,'queued');
+  await queue.control(a.id,'resume');
+  assert.equal(a.status,'paused');
+  running.get(c.id).resolve(100);await tick();
+  await queue.control(a.id,'resume');
+  assert.equal(a.status,'running');
+});

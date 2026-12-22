@@ -59,16 +59,20 @@ test('manual model input remains available when model discovery fails; keys are 
 });
 
 test('stop cancels Rust request, rejects late chunks, and permits another send', async ({ page }) => {
-  await readyApp(page, { aiHold: true, aiStartDelay: 100 });
+  await readyApp(page, { aiHold: true, aiDeferStart: true });
   await page.keyboard.press('Control+Shift+K');
   await page.locator('.ai-input').fill('first');
   await page.locator('.ai-send').click();
   await page.locator('.ai-stop').click();
+  await page.evaluate(() => { (window as any).aiDeferStart=false; (window as any).testState.releaseStart(); });
   await expect.poll(() => page.evaluate(() => (window as any).testState.calls.filter((call: any) => call.command === 'ai_cancel').length)).toBeGreaterThanOrEqual(2);
   await page.evaluate(() => { (window as any).aiHold = false; });
   await page.locator('.ai-input').fill('second');
   await page.locator('.ai-send').click();
-  await expect(page.locator('.ai-assistant')).toHaveCount(1);
+  await expect(page.locator('.ai-assistant').first()).toContainText('回复已停止');
+  await expect(page.locator('.ai-assistant').first().locator('.ai-body')).toBeEmpty();
+  await expect(page.locator('.ai-assistant').last()).toContainText('ls -la');
+  await expect(page.locator('.ai-assistant')).toHaveCount(2);
   const requests = await page.evaluate(() => (window as any).testState.calls.filter((call: any) => call.command === 'ai_chat'));
   expect(requests[1].args.messages.map(message => message.content)).not.toContain('first');
 });
@@ -459,4 +463,34 @@ test('waiting, thinking and streaming show activity, stop and failure clear it',
   await expect(page.locator('.ai-activity')).toBeHidden();
   await expect(page.locator('.ai-error')).toContainText('工具未执行');
   expect(await page.evaluate(() => (window as any).testState.calls.some((call: any) => call.command === 'write_session'))).toBe(false);
+});
+
+test('automatic AI execution is scoped to a clean prompt and a single allowed command', async ({page})=>{
+  await readyApp(page,{aiReply:'```bash\npwd\n```'});
+  const id=await page.locator('.tab.active').getAttribute('data-sid');
+  const promptReady=()=>page.evaluate(id=>(window as any).emitPty(id,'\x1b]133;B\x07'),id);
+  const submitted=()=>page.evaluate(()=>(window as any).testState.calls.filter(c=>c.command==='insert_terminal_input'&&c.args.execute).map(c=>c.args.text));
+  await promptReady();
+  await page.keyboard.press('Control+Shift+K');
+  const ask=async()=>{
+    await page.locator('.ai-input').fill('查看当前位置');
+    await page.locator('.ai-send').click();
+    await expect(page.locator('.ai-stop')).toBeHidden();
+  };
+  await ask();
+  expect(await submitted()).toEqual([]);
+  page.once('dialog',d=>d.accept());
+  await page.locator('.ai-auto').click();
+  await ask();
+  await expect.poll(submitted).toEqual(['pwd']);
+  await ask();
+  expect(await submitted()).toEqual(['pwd']);
+  await promptReady();
+  await page.evaluate(()=>{(window as any).aiReply='```bash\npwd && echo test\n```';});
+  await ask();
+  expect(await submitted()).toEqual(['pwd']);
+  await page.locator('.ai-execute').last().click();
+  await expect.poll(submitted).toEqual(['pwd','pwd && echo test']);
+  await page.locator('.ai-auto').click();
+  await expect(page.locator('.ai-auto')).toHaveAttribute('aria-pressed','false');
 });

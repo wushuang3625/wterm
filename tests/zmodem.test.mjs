@@ -57,9 +57,9 @@ test('dialog failure and idle timeout release keyboard and allow a new rz', asyn
   await until(() => !handler.isActive());
 });
 test('real rz peer receives full binary file; finishing returns control to terminal', async t => {
-  const bytes = Uint8Array.from({ length: 24000 }, (_, n) => n % 256);
+  const bytes = Uint8Array.from({ length: 270000 }, (_, n) => n % 256);
   globalThis.mockOpen = async () => 'C:/fixture.bin';
-  globalThis.mockInvoke = async command => { assert.equal(command, 'read_local_binary_file'); return Array.from(bytes); };
+  globalThis.mockInvoke = async (command,{offset}) => { if(command==='binary_file_size')return bytes.length; assert.equal(command, 'read_local_binary_file'); return Array.from(bytes.subarray(offset,offset+131072)); };
   const peer = new Zmodem.Session.Receive();
   let received;
   const errors = [];
@@ -76,7 +76,7 @@ test('real rz peer receives full binary file; finishing returns control to termi
 });
 test('peer abort while waiting for file acknowledgement releases input immediately', async t => {
   globalThis.mockOpen = async () => 'C:/fixture.bin';
-  globalThis.mockInvoke = async () => [1, 2, 3];
+  globalThis.mockInvoke = async command => command==='binary_file_size'?3:[1, 2, 3];
   const peer = new Zmodem.Session.Receive();
   let aborted = false;
   const handler = createZmodemHandler(terminal(), data => setImmediate(() => {
@@ -89,10 +89,10 @@ test('peer abort while waiting for file acknowledgement releases input immediate
   await until(() => aborted && !handler.isActive());
 });
 test('real sz peer saves exact binary bytes', async t => {
-  const bytes = [0, 1, 24, 255, 13, 10, 42];
+  const bytes = Array.from({length:270000},(_,i)=>i%256);
   globalThis.mockSave = async () => 'C:/download.bin';
   let saved, completed = false;
-  globalThis.mockInvoke = async (command, args) => { assert.equal(command, 'write_local_binary_file'); saved = args.data; };
+  globalThis.mockInvoke = async (command, args) => { assert.equal(command, 'write_local_binary_file'); saved ??= []; assert.equal(args.offset,saved.length); saved=saved.concat(args.data); };
   let handler;
   const peer = new Zmodem.Sentry({
     to_terminal() {}, on_retract() {},
@@ -101,7 +101,8 @@ test('real sz peer saves exact binary bytes', async t => {
       const session = detection.confirm();
       void (async () => {
         const file = await session.send_offer({ name: 'fixture.bin', size: bytes.length });
-        await file.end(bytes);
+        for(let i=0;i<bytes.length;i+=8192) file.send(bytes.slice(i,i+8192));
+        await file.end();
         await session.close();
         completed = true;
       })();
