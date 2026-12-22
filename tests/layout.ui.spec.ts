@@ -212,16 +212,21 @@ test('many tabs shrink and mouse wheel scrolls the horizontal tab strip', async 
   for (let i = 0; i < 12; i++) await page.locator('#btn-add').click();
   await expect(page.locator('.tab')).toHaveCount(13);
   await expect(page.locator('#tabs')).toHaveClass(/very-dense/);
+  await expect(page.locator('.tab .connected')).toHaveCount(13);
 
   await page.locator('.tab').first().click();
-  await page.waitForTimeout(100);
+  await expect(page.locator('.tab').first()).toHaveClass(/active/);
   const tabs = page.locator('#tabs');
   const metrics = await tabs.evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, left: el.scrollLeft }));
   expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth);
-  const box = await tabs.boundingBox();
-  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await tabs.hover();
+  await tabs.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await page.mouse.wheel(0, 360);
   await expect.poll(() => tabs.evaluate(el => el.scrollLeft)).toBeGreaterThan(metrics.left);
+  const sid = await page.locator('.tab').last().getAttribute('data-sid');
+  await page.evaluate(id => (window as any).emitPty(id, 'background update'), sid);
+  await expect(page.locator('.tab').last()).toHaveClass(/has-activity/);
+  expect(await tabs.evaluate(el => el.scrollLeft)).toBeGreaterThan(metrics.left);
 });
 
 test('terminal surface stays inside the app bounds at fullscreen edge heights', async ({ page }) => {

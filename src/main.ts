@@ -487,6 +487,7 @@ function rememberConnection(profile: SshProfile): void {
 }
 // ---------- 标签栏 ----------
 
+let lastRevealedTab: string | undefined;
 function renderTabs(): void {
  ai.sessionChanged(activeId);
  const button = document.querySelector<HTMLButtonElement>('#split-broadcast')!;
@@ -494,6 +495,7 @@ function renderTabs(): void {
  button.hidden = !currentTab || leaves(currentTab.root).length < 2;
  button.textContent = broadcastEnabled ? '停止广播' : '广播输入';
  button.setAttribute('aria-pressed', String(broadcastEnabled));
+  const previousScroll = tabsEl.scrollLeft;
   tabsEl.innerHTML = "";
   tabsEl.classList.toggle("dense", workspaceTabs.length >= 7);
   tabsEl.classList.toggle("very-dense", workspaceTabs.length >= 12);
@@ -533,7 +535,12 @@ function renderTabs(): void {
     tabsEl.appendChild(el);
   }
   refreshTabDrag();
-  requestAnimationFrame(() => tabsEl.querySelector<HTMLElement>(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+  tabsEl.scrollLeft = previousScroll;
+  // Background title and connection updates must not undo manual scrolling.
+  if (lastRevealedTab !== currentTab?.id) {
+    lastRevealedTab = currentTab?.id;
+    tabsEl.querySelector<HTMLElement>(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
   scheduleWorkspaceSave();
 }
 
