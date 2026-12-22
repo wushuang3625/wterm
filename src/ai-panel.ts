@@ -555,7 +555,11 @@ export class AiPanel {
     channel.onmessage = chunk => {
       // The request owns its conversation even when another tab or preview is visible.
       const current = this.running.get(conversation.id) === request;
-      if (chunk.started) { if (!current) void invoke('ai_cancel', { requestId: request.id }).catch(() => {}); else this.setActivity(request, '正在等待回复'); return; }
+      if (chunk.started) {
+        if (!current) void invoke('ai_cancel', { requestId: request.id }).catch(() => {});
+        else if (request.phase === '正在连接服务') this.setActivity(request, '正在等待回复');
+        return;
+      }
       if (!current) return;
       if (chunk.activity) this.setActivity(request, chunk.activity === 'thinking' ? '正在思考' : '模型请求工具：' + (chunk.toolName || '未知工具') + '（未执行）');
       if (chunk.error) { this.finishRequest(request, 'error', chunk.error); return; }

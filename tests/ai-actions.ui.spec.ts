@@ -19,7 +19,9 @@ async function selectTerminalText(page, text = 'echo selected') {
     await (window as any).emitPty(id, '\x1b[2J\x1b[H' + text);
   }, text);
   const span = page.locator('.term-pane.active .xterm-rows span').filter({ hasText: text }).first(); await expect(span).toBeVisible();
-  const box = await span.boundingBox();
+  // xterm replaces row spans during font and pane reflow.
+  await span.click({ trial: true });
+  const box = await span.evaluate(el => el.getBoundingClientRect().toJSON());
   await page.mouse.move(box!.x + 1, box!.y + box!.height / 2); await page.mouse.down();
   await page.mouse.move(box!.x + box!.width + 2, box!.y + box!.height / 2, { steps: 6 }); await page.mouse.up();
   await expect(page.locator('.ai-select-btn')).toBeVisible();
@@ -119,8 +121,9 @@ test('selection action appears beside the release pointer and stays within the t
 
 test('terminal context menu opens upward at the bottom with all actions visible and expands to fit', async ({ page }) => {
   await open(page); await selectTerminalText(page);
-  const terminal = (await page.locator('.term-pane.active .xterm').boundingBox())!;
-  await page.mouse.click(terminal.x + terminal.width / 2, terminal.y + terminal.height - 6, { button: 'right' });
+  const screen = page.locator('.term-pane.active .xterm-screen');
+  const terminal = (await screen.boundingBox())!;
+  await screen.click({button:'right',position:{x:Math.floor(terminal.width/2), y:Math.floor(terminal.height-6)}});
   const menu = page.locator('.terminal-context-menu'); await expect(menu).toBeVisible();
   const bounds = (await menu.boundingBox())!;
   expect(bounds.height).toBeGreaterThan(240); expect(bounds.y + bounds.height).toBeLessThanOrEqual(642);

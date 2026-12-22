@@ -25,6 +25,9 @@ export class AiHistoryView {
   private menu: HTMLElement | undefined;
   private menuOwner: HTMLButtonElement | undefined;
   private readonly dismissMenu = () => this.closeMenu();
+  private readonly dismissOutside = (event: PointerEvent) => {
+    if (this.menu && !event.composedPath().includes(this.menu)) this.closeMenu();
+  };
 
   constructor(private deps: HistoryViewDeps) {
     this.element = document.createElement('aside');
@@ -122,7 +125,9 @@ export class AiHistoryView {
     const item = this.items.find(item => item.id === id);
     if (!item) return;
     const menu = document.createElement('div');
-    menu.className = 'menu-dropdown ai-history-menu'; menu.popover = 'auto';
+    // On Linux the opening contextmenu can precede pointerup. Only a new
+    // outside press should dismiss the menu, never the opening gesture.
+    menu.className = 'menu-dropdown ai-history-menu'; menu.popover = 'manual';
     menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', '会话操作'); menu.dataset.conversationId = id;
     const add = (label: string, icon: Parameters<typeof aiIcon>[0], action: () => void, danger = false) => {
       const button = document.createElement('button'); button.type = 'button'; button.className = 'menu-item' + (danger ? ' danger' : '');
@@ -146,6 +151,7 @@ export class AiHistoryView {
     menu.addEventListener('toggle', () => { if (!menu.matches(':popover-open') && this.menu === menu) this.closeMenu(); });
     document.body.append(menu); this.menu = menu; this.menuOwner = owner; owner.setAttribute('aria-expanded', 'true');
     menu.showPopover();
+    document.addEventListener('pointerdown', this.dismissOutside, true);
     const rect = menu.getBoundingClientRect();
     menu.style.left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)) + 'px';
     menu.style.top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8)) + 'px';
@@ -153,6 +159,7 @@ export class AiHistoryView {
   }
 
   closeMenu(restoreFocus = false): void {
+    document.removeEventListener('pointerdown', this.dismissOutside, true);
     const menu = this.menu, owner = this.menuOwner;
     this.menu = undefined; this.menuOwner = undefined;
     menu?.remove(); owner?.removeAttribute('aria-expanded');
