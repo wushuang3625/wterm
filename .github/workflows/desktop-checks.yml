@@ -68,6 +68,27 @@ jobs:
           retention-days: 7
       - name: Package unsigned desktop app
         run: npm run tauri -- build --bundles ${{ matrix.bundle }} -- --locked
+      - name: Check Windows release window
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Start-Process ./src-tauri/target/release/wterm.exe -PassThru
+          try {
+            if ($app.WaitForExit(10000)) { throw "wterm exited with $($app.ExitCode)" }
+            $app.Refresh()
+            if (!$app.MainWindowHandle.ToInt64() -or !$app.Responding) { throw "No responsive wterm window" }
+          } finally {
+            if (!$app.HasExited) { $app.Kill($true) }
+          }
+      - name: Check macOS and Linux release startup
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            xvfb-run -a python3 scripts/check-startup.py src-tauri/target/release/wterm
+          else
+            python3 scripts/check-startup.py src-tauri/target/release/bundle/macos/wterm.app/Contents/MacOS/wterm
+          fi
       - if: runner.os == 'macOS'
         run: ditto -c -k --keepParent src-tauri/target/release/bundle/macos/wterm.app wterm-macos.zip
       - uses: actions/upload-artifact@v4

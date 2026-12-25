@@ -1,6 +1,6 @@
 [package]
 name = "wterm"
-version = "0.1.9"
+version = "0.1.10"
 license = "Apache-2.0"
 description = "wterm — 开源、轻量、设计驱动的 SSH 工作台"
 edition = "2021"

@@ -40,7 +40,7 @@ wterm 将本地 Shell、SSH 连接管理、SFTP 文件传输和可选的 AI 助�
 | AI 助手（源码） | 自带 API Key（BYOK），解释与生成命令、总结输出、可选失败诊断；支持停靠面板、本机会话历史及按需展开思考过程。 |
 | Windows 集成 | Windows 11 资源管理器「在 wterm 中打开」，从所选目录启动新窗口；需要满足包身份注册条件。 |
 
-> **源码版本 0.1.9** 新增 SSH 转发、命名工作区、SFTP 递归传输和可选的 AI 自动执行。详见[工作台更新](docs/workbench-update.md)，已发布安装包以 [GitHub Releases](https://github.com/wushuang3625/wterm/releases) 为准。
+> **源码版本 0.1.10** 新增 SSH 转发、命名工作区、SFTP 递归传输和可选的 AI 自动执行。详见[工作台更新](docs/workbench-update.md)，已发布安装包以 [GitHub Releases](https://github.com/wushuang3625/wterm/releases) 为准。
 
 ## 下载安装
 

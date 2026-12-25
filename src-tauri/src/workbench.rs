@@ -371,13 +371,17 @@ async fn copy_tree(
     Ok(count)
 }
 
+pub(super) fn updater_key() -> Option<&'static str> {
+    option_env!("WTERM_UPDATER_PUBKEY").filter(|key| !key.trim().is_empty())
+}
+
 #[tauri::command]
 pub(super) async fn signed_update(
     app: tauri::AppHandle,
     version: Option<String>,
 ) -> Result<Option<String>, String> {
     use tauri_plugin_updater::UpdaterExt;
-    let Some(key) = option_env!("WTERM_UPDATER_PUBKEY").filter(|s| !s.trim().is_empty()) else {
+    let Some(key) = updater_key() else {
         return Ok(None);
     };
     ai::ensure_tls_provider();

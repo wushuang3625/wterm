@@ -40,7 +40,7 @@ wterm brings local shells, SSH connection management, SFTP transfers, and an opt
 | AI assistant (source) | Bring your own API key (BYOK); explain and generate commands, summarize output, optionally diagnose failures, and keep local conversations in a docked panel with collapsible thinking content. |
 | Windows integration | “Open in wterm” in the Windows 11 Explorer context menu; opens a new window in the selected directory and requires package identity registration. |
 
-> **Source version 0.1.9** adds SSH forwarding, named workspaces, recursive SFTP transfers and opt-in AI execution. See the [workbench guide](docs/workbench-update.md) and [published packages](https://github.com/wushuang3625/wterm/releases).
+> **Source version 0.1.10** adds SSH forwarding, named workspaces, recursive SFTP transfers and opt-in AI execution. See the [workbench guide](docs/workbench-update.md) and [published packages](https://github.com/wushuang3625/wterm/releases).
 
 ## Installation
 
